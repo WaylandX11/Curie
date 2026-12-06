@@ -1,7 +1,34 @@
 import 'package:curie/src/services/update.dart';
+import 'package:curie/src/services/update_notifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const _release = GithubRelease(
+  version: '26.12.06.1458',
+  tag: 'v26.12.06.1458-alpha',
+  htmlUrl: 'page',
+  notes: 'Xray-core: v26.12.1',
+  downloadUrl: 'apk',
+  coreVersion: '26.12.1',
+);
+
 void main() {
+  test('an app-only release is not shown anywhere', () {
+    UpdateNotifier.clear();
+    UpdateNotifier.publish(const UpdateNotice(_release), showCoreDialog: true);
+    expect(UpdateNotifier.available.value, isNull);
+    expect(UpdateNotifier.coreDialog.value, isNull);
+  });
+
+  test('a new Xray core is published and may open the dialog', () {
+    UpdateNotifier.clear();
+    UpdateNotifier.publish(
+      const UpdateNotice(_release, coreUpdated: true),
+      showCoreDialog: true,
+    );
+    expect(UpdateNotifier.available.value?.release.coreVersion, '26.12.1');
+    expect(UpdateNotifier.coreDialog.value?.coreUpdated, isTrue);
+  });
+
   test('parses tag, notes and the universal APK', () {
     final release = GithubUpdate.parseRelease({
       'tag_name': 'v26.11.24.1513-alpha',

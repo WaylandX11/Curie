@@ -27,7 +27,6 @@ class CurieSchedulers {
   static Future<void> start() async {
     if (_started) return;
     _started = true;
-    UpdateChecker.restorePending();
     await _pruneCoreLogIfIdle();
     await GeoAssets.refreshStatus();
     unawaited(GeoAssets.noticeStoredSubscriptions());

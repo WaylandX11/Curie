@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'update.dart';
 
-/// Обновление, которое уже detected и ждёт реакции пользователя.
+/// Уведомление о новой версии Xray в свежем релизе Curie.
 class UpdateNotice {
   const UpdateNotice(this.release, {this.coreUpdated = false});
 
@@ -10,20 +10,18 @@ class UpdateNotice {
   final bool coreUpdated;
 }
 
-/// Глобальное состояние баннера и одноразового диалога про новое ядро.
-///
-/// Держится вне виджетов: проверка идёт в фоне, а главный экран может быть
-/// в стеке под экраном настроек.
+/// Показывает обновление только тогда, когда в релизе появилось новое ядро
+/// Xray. Обновления самого приложения в интерфейсе не всплывают: проверка
+/// работает в фоне, а пользователь узнаёт лишь о смене ядра.
 class UpdateNotifier {
   static final ValueNotifier<UpdateNotice?> available = ValueNotifier(null);
   static final ValueNotifier<UpdateNotice?> coreDialog = ValueNotifier(null);
 
   static void publish(UpdateNotice notice, {required bool showCoreDialog}) {
+    if (!notice.coreUpdated) return;
     available.value = notice;
-    if (showCoreDialog && notice.coreUpdated) coreDialog.value = notice;
+    if (showCoreDialog) coreDialog.value = notice;
   }
-
-  static void restore(UpdateNotice notice) => available.value = notice;
 
   static void dismissDialog() => coreDialog.value = null;
 

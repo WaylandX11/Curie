@@ -643,7 +643,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 8),
                 Center(child: _statusLabel(l10n, theme, selected)),
                 const SizedBox(height: 12),
-                _updateBanner(l10n, theme),
                 if (group.isNotEmpty) ...[
                   if (state.settings.subscriptionsLayout ==
                           SubscriptionsLayout.list &&
@@ -862,36 +861,6 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
       ),
-    );
-  }
-
-  Widget _updateBanner(AppLocalizations l10n, ThemeData theme) {
-    return ValueListenableBuilder<UpdateNotice?>(
-      valueListenable: UpdateNotifier.available,
-      builder: (context, notice, _) {
-        if (notice == null) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Card(
-            color: theme.colorScheme.primaryContainer,
-            child: ListTile(
-              leading: const Icon(Icons.system_update_alt_outlined),
-              title: Text(
-                l10n.fmt('updateAvailableBanner', {
-                  'version': notice.release.version,
-                }),
-              ),
-              subtitle: Text(l10n.tr('updateDaily')),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => showUpdateDialog(
-                context,
-                notice.release,
-                coreUpdated: notice.coreUpdated,
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 

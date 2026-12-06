@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import '../generated/build_info.dart';
 import '../generated/core_info.dart';
 import 'app_log.dart';
 import 'store.dart';
@@ -10,10 +7,10 @@ import 'vpn.dart';
 
 enum UpdateCheckResult { skipped, upToDate, available, error }
 
-/// Раз в сутки проверяет GitHub и решает, что показать пользователю.
+/// Раз в сутки проверяет GitHub в фоне.
 ///
-/// Новая версия Xray — отдельный диалог один раз на версию ядра. Просто новая
-/// версия приложения — только строка-баннер на главной.
+/// Пользователю показываем только смену ядра Xray — один диалог на версию.
+/// Новые версии самого приложения не баннерим: они не должны мешать запуску.
 class UpdateChecker {
   static const Duration _daily = Duration(hours: 24);
 
@@ -36,42 +33,41 @@ class UpdateChecker {
         return UpdateCheckResult.error;
       }
 
-      final isNewer = GithubUpdate.isNewer(release.version, buildStamp);
-      final coreUpdated = isNewer &&
+      final coreUpdated =
           release.coreVersion != null &&
           GithubUpdate.isNewerCore(release.coreVersion!, libXrayVersion);
+      final firstCoreNotice =
+          coreUpdated &&
+          settings.lastNotifiedCoreVersion != release.coreVersion;
 
-      if (!isNewer) {
-        await Store.instance.update((state) => state.copyWith(
-              settings: state.settings.copyWith(
-                lastUpdateCheckAt: now,
-                clearPendingUpdate: true,
-              ),
-            ));
-        AppLog.add('update', 'актуальная версия: ${release.version}');
+      await Store.instance.update(
+        (state) => state.copyWith(
+          settings: state.settings.copyWith(
+            lastUpdateCheckAt: now,
+            lastNotifiedCoreVersion: firstCoreNotice
+                ? release.coreVersion
+                : null,
+          ),
+        ),
+      );
+
+      if (!coreUpdated) {
+        UpdateNotifier.clear();
+        AppLog.add(
+          'update',
+          'ядро актуально: $libXrayVersion '
+              '(последний релиз ${release.version})',
+        );
         return UpdateCheckResult.upToDate;
       }
 
-      final firstCoreNotice = coreUpdated &&
-          settings.lastNotifiedCoreVersion != release.coreVersion;
-      // Отметку ставим и для ручной проверки: её диалог тоже показывает
-      // сообщение про ядро, поэтому фоновый диалог не должен повториться.
-      await Store.instance.update((state) => state.copyWith(
-            settings: state.settings.copyWith(
-              lastUpdateCheckAt: now,
-              pendingUpdate: jsonEncode(_encode(release)),
-              lastNotifiedCoreVersion:
-                  firstCoreNotice ? release.coreVersion : null,
-            ),
-          ));
-
       AppLog.add(
         'update',
-        'доступна версия ${release.version}'
-            '${coreUpdated ? ', Xray ${release.coreVersion}' : ''}',
+        'доступно обновление Xray ${release.coreVersion} '
+            '(релиз ${release.version})',
       );
       UpdateNotifier.publish(
-        UpdateNotice(release, coreUpdated: coreUpdated),
+        UpdateNotice(release, coreUpdated: true),
         showCoreDialog: showCoreDialog && firstCoreNotice,
       );
       return UpdateCheckResult.available;
@@ -80,36 +76,4 @@ class UpdateChecker {
       return UpdateCheckResult.error;
     }
   }
-
-  /// Восстанавливаем баннер из зашифрованного состояния при запуске.
-  static void restorePending() {
-    final raw = Store.instance.state.value.settings.pendingUpdate;
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final release = GithubRelease(
-        version: (decoded['version'] as String?) ?? '',
-        tag: (decoded['tag'] as String?) ?? '',
-        htmlUrl: (decoded['htmlUrl'] as String?) ?? '',
-        notes: (decoded['notes'] as String?) ?? '',
-        downloadUrl: (decoded['downloadUrl'] as String?) ?? '',
-        coreVersion: decoded['coreVersion'] as String?,
-      );
-      if (release.version.isEmpty) return;
-      final coreUpdated = release.coreVersion != null &&
-          GithubUpdate.isNewerCore(release.coreVersion!, libXrayVersion);
-      UpdateNotifier.restore(UpdateNotice(release, coreUpdated: coreUpdated));
-    } on Object {
-      // Битая запись не должна мешать запуску — следующая проверка перезапишет.
-    }
-  }
-
-  static Map<String, dynamic> _encode(GithubRelease release) => {
-        'version': release.version,
-        'tag': release.tag,
-        'htmlUrl': release.htmlUrl,
-        'notes': release.notes,
-        'downloadUrl': release.downloadUrl,
-        'coreVersion': release.coreVersion,
-      };
 }

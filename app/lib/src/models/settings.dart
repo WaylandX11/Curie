@@ -251,7 +251,6 @@ class Settings {
     this.xrayLogRetentionHours = defaultLogRetentionHours,
     this.lastUpdateCheckAt,
     this.lastNotifiedCoreVersion,
-    this.pendingUpdate,
     this.defaultsRevision = currentDefaultsRevision,
   });
 
@@ -345,10 +344,6 @@ class Settings {
   final DateTime? lastUpdateCheckAt;
   final String? lastNotifiedCoreVersion;
 
-  /// Сериализованный `GithubRelease`, который показываем баннером на главной.
-  /// Живёт в зашифрованном состоянии, чтобы баннер переживал перезапуск.
-  final String? pendingUpdate;
-
   /// Служебное поле для одноразовой миграции значений по умолчанию.
   final int defaultsRevision;
 
@@ -412,8 +407,6 @@ class Settings {
     int? xrayLogRetentionHours,
     DateTime? lastUpdateCheckAt,
     String? lastNotifiedCoreVersion,
-    String? pendingUpdate,
-    bool clearPendingUpdate = false,
     int? defaultsRevision,
   }) => Settings(
     tunnelMode: tunnelMode ?? this.tunnelMode,
@@ -463,9 +456,6 @@ class Settings {
     lastUpdateCheckAt: lastUpdateCheckAt ?? this.lastUpdateCheckAt,
     lastNotifiedCoreVersion:
         lastNotifiedCoreVersion ?? this.lastNotifiedCoreVersion,
-    pendingUpdate: clearPendingUpdate
-        ? null
-        : (pendingUpdate ?? this.pendingUpdate),
     defaultsRevision: defaultsRevision ?? this.defaultsRevision,
   );
 
@@ -515,7 +505,6 @@ class Settings {
       'lastUpdateCheckAt': lastUpdateCheckAt!.millisecondsSinceEpoch,
     if (lastNotifiedCoreVersion != null)
       'lastNotifiedCoreVersion': lastNotifiedCoreVersion,
-    if (pendingUpdate != null) 'pendingUpdate': pendingUpdate,
     'defaultsRevision': defaultsRevision,
   };
 
@@ -648,7 +637,6 @@ class Settings {
               (json['lastUpdateCheckAt'] as num).toInt(),
             ),
       lastNotifiedCoreVersion: json['lastNotifiedCoreVersion'] as String?,
-      pendingUpdate: json['pendingUpdate'] as String?,
       defaultsRevision: currentDefaultsRevision,
     );
   }

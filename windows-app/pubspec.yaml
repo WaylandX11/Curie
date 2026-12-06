@@ -1,7 +1,7 @@
 name: curie_windows
 description: "Curie — Xray client for Windows."
 publish_to: 'none'
-version: 26.12.06+3645358
+version: 26.12.06+3645385
 
 environment:
   sdk: ^3.14.0

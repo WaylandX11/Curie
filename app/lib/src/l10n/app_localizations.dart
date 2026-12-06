@@ -190,16 +190,14 @@ class AppLocalizations {
     'licenseLegalese':
         'Curie code: Curie Source-Available License 1.0. Third-party '
         'components are listed in THIRD_PARTY_NOTICES.md.',
-    'checkUpdates': 'Check for updates',
-    'updateDaily': 'Checked once a day',
+    'checkUpdates': 'Check for Xray core updates',
     'updateAvailable': 'Update available',
-    'updateNone': 'You are up to date',
-    'updateError': 'Could not check for updates',
+    'updateNone': 'Xray core is up to date',
+    'updateError': 'Could not check for Xray core updates',
     'updateFound': 'Version {version} is available',
     'updateCurrent': 'Current version: {version}',
     'updateDownload': 'Download APK',
     'updateOpenRelease': 'Open release page',
-    'updateAvailableBanner': 'New version: {version}',
     'updateCoreTitle': 'Xray core updated',
     'updateCoreBody':
         'Version {version} includes Xray {core}. An app update is recommended.',
@@ -468,16 +466,14 @@ class AppLocalizations {
     'licenseLegalese':
         'Код Curie — Curie Source-Available License 1.0. Сторонние '
         'компоненты перечислены в THIRD_PARTY_NOTICES.md.',
-    'checkUpdates': 'Проверить обновления',
-    'updateDaily': 'Проверяем раз в сутки',
+    'checkUpdates': 'Проверить обновления ядра Xray',
     'updateAvailable': 'Доступно обновление',
-    'updateNone': 'У вас последняя версия',
-    'updateError': 'Не удалось проверить обновления',
+    'updateNone': 'Ядро Xray актуально',
+    'updateError': 'Не удалось проверить обновления ядра Xray',
     'updateFound': 'Доступна версия {version}',
     'updateCurrent': 'Текущая версия: {version}',
     'updateDownload': 'Скачать APK',
     'updateOpenRelease': 'Открыть страницу релиза',
-    'updateAvailableBanner': 'Новая версия: {version}',
     'updateCoreTitle': 'Обновлено ядро Xray',
     'updateCoreBody': 'Версия {version} содержит Xray {core}. Рекомендуем обновить приложение.',
 
