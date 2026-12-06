@@ -22,7 +22,6 @@ void main() {
       'geoAssetsUpdateHours': 999,
     });
     expect(migrated.geoAssetsAutoUpdate, isTrue);
-    expect(migrated.geoAssetsWifiOnly, isTrue);
     expect(migrated.geoAssetsRestartXray, isTrue);
     expect(migrated.geoAssetsUpdateHours, 168);
     expect(migrated.geoipUrl, Settings.defaultGeoipUrl);

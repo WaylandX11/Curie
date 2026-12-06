@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'app_log.dart';
 import 'core_log.dart';
+import 'direct_apps.dart';
 import 'geo_assets.dart';
 import 'store.dart';
 import 'subscriptions.dart';
@@ -30,6 +31,9 @@ class CurieSchedulers {
     await _pruneCoreLogIfIdle();
     await GeoAssets.refreshStatus();
     unawaited(GeoAssets.noticeStoredSubscriptions());
+    // Предложение прямого обхода — тоже после первого кадра: список пакетов
+    // приходит с платформы и не должен задерживать запуск.
+    unawaited(DirectApps.maybePrompt());
 
     // Первый проход после первого кадра: сеть не должна задерживать запуск UI.
     Timer(const Duration(seconds: 2), () {

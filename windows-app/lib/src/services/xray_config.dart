@@ -254,6 +254,37 @@ String buildXrayConfig({
   return jsonEncode(config);
 }
 
+/// Первый пригодный адрес DNS из конфига подписки.
+String? panelDnsAddress(Object? panelDns) {
+  if (panelDns is! Map) return null;
+  final servers = panelDns['servers'];
+  if (servers is! List) return null;
+  for (final server in servers) {
+    if (server is String) {
+      final address = server.trim();
+      if (address.isNotEmpty) return address;
+    }
+    if (server is Map) {
+      final address = server['address'];
+      if (address is String && address.trim().isNotEmpty) {
+        return address.trim();
+      }
+    }
+  }
+  return null;
+}
+
+/// Адрес DNS, который реально применяется при подключении.
+/// Одно место для конфига и журнала: явный выбор больше не подменяется.
+String effectiveDnsAddress(Settings settings, Object? panelDns) {
+  if (settings.dnsUsePanel) {
+    final fromPanel = panelDnsAddress(panelDns);
+    if (fromPanel != null) return fromPanel;
+  }
+  final own = settings.dns.trim();
+  return own.isEmpty ? Settings.defaultDns : own;
+}
+
 Map<String, dynamic> _dns(
   Object? panelDns,
   Settings settings,
@@ -264,7 +295,7 @@ Map<String, dynamic> _dns(
   List<dynamic> servers;
 
   // По умолчанию берём DNS из подписки: он учитывает белые списки панели.
-  // Резервный 77.88.8.8 используется, только если подписка не прислала DNS
+  // Резервный 8.8.8.8 используется, только если подписка не прислала DNS
   // или пользователь явно выбрал фиксированный адрес в настройках.
   final usePanelDns =
       settings.dnsUsePanel &&

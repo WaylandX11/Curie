@@ -14,6 +14,7 @@ import '../services/connection_check.dart';
 import '../services/core.dart';
 import '../services/core_log.dart';
 import '../services/country.dart';
+import '../services/direct_apps.dart';
 import '../services/geo_assets.dart';
 import '../services/ping.dart';
 import '../services/store.dart';
@@ -26,12 +27,19 @@ import '../services/xray.dart';
 import '../services/xray_config.dart';
 import '../theme.dart';
 import '../widgets/add_sheet.dart';
+import '../widgets/battery_dialog.dart';
 import '../widgets/common.dart';
+import '../widgets/direct_apps_dialog.dart';
 import '../widgets/profile_editor_sheet.dart';
 import '../widgets/provider_card.dart';
 import '../widgets/update_dialog.dart';
 import 'log_screen.dart';
 import 'subscriptions_screen.dart';
+
+/// Подпись настроек DNS: по её изменению переподключаем туннель, иначе
+/// переключатели DNS сохраняются, но продолжает работать старый конфиг.
+String _dnsOf(Settings settings) =>
+    '${settings.dns}|${settings.dnsUsePanel}|${settings.dnsRoute.wireName}';
 
 /// Одна группа узлов на главном экране: либо ручные ссылки, либо подписка.
 class _HomeGroup {
@@ -68,15 +76,20 @@ class _HomeScreenState extends State<HomeScreen> {
   CheckResult? _lastCheck;
   int _geoRestartSeen = 0;
   bool _restartingGeo = false;
+  bool _autoConnectAttempted = false;
+  String? _dnsSignature;
 
   @override
   void initState() {
     super.initState();
     _status = Vpn.status.value;
+    final initialSettings = Store.instance.state.value.settings;
+    _dnsSignature = _dnsOf(initialSettings);
     Vpn.status.addListener(_onStatus);
     UpdateNotifier.coreDialog.addListener(_onCoreDialog);
     GeoAssets.prompt.addListener(_onGeoPrompt);
     GeoAssets.restartRequested.addListener(_onGeoRestart);
+    DirectApps.prompt.addListener(_onDirectAppsPrompt);
     Store.instance.state.addListener(_onSettingsChanged);
     Store.instance.state.addListener(_syncSubscriptionPage);
     _geoRestartSeen = GeoAssets.restartRequested.value;
@@ -87,6 +100,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _onCoreDialog();
       _onGeoPrompt();
       _onGeoRestart();
+      _onDirectAppsPrompt();
+      _maybeAutoConnect();
     });
   }
 
@@ -96,6 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
     UpdateNotifier.coreDialog.removeListener(_onCoreDialog);
     GeoAssets.prompt.removeListener(_onGeoPrompt);
     GeoAssets.restartRequested.removeListener(_onGeoRestart);
+    DirectApps.prompt.removeListener(_onDirectAppsPrompt);
     Store.instance.state.removeListener(_onSettingsChanged);
     Store.instance.state.removeListener(_syncSubscriptionPage);
     _subscriptionPager?.dispose();
@@ -157,6 +173,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
+  }
+
+  /// При первом запуске предлагаем пустить найденные российские приложения
+  /// напрямую: у банков и госуслуг без этого часто ломаются вход и оплата.
+  void _onDirectAppsPrompt() {
+    if (!DirectApps.prompt.value || !mounted) return;
+    DirectApps.dismissPrompt();
+    final apps = DirectApps.pending.value;
+    if (apps.isEmpty) return;
+    unawaited(showDirectAppsDialog(context, apps: apps));
   }
 
   Future<void> _downloadGeoAssets() async {
@@ -221,6 +247,22 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onSettingsChanged() {
+    final state = Store.instance.state.value;
+
+    // Настройки DNS читаются только при подключении: без переподключения
+    // переключатели «Из подписки» / «Свой» и «Через туннель» ничего не меняют.
+    final dns = _dnsOf(state.settings);
+    if (_dnsSignature != null && dns != _dnsSignature) {
+      _dnsSignature = dns;
+      if (!_busy &&
+          Vpn.status.value == VpnStatus.connected &&
+          state.selected != null) {
+        unawaited(_connect(state.selected!));
+      }
+    } else {
+      _dnsSignature = dns;
+    }
+
     // Переключатель ядра меняется на экране настроек: подпись главного экрана
     // должна сразу показать версию выбранного ядра, а не старую с запроса при старте.
     final useRust = rustCoreEnabled;
@@ -300,6 +342,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Автоподключение работает только на холодном старте: если туннель уже
+  /// поднят нативным сервисом или пользователь начал подключение вручную,
+  /// ничего не делаем.
+  void _maybeAutoConnect() {
+    if (_autoConnectAttempted || !mounted) return;
+    _autoConnectAttempted = true;
+    final state = Store.instance.state.value;
+    if (!state.settings.autoConnectOnLaunch) return;
+    if (_busy || Vpn.status.value != VpnStatus.disconnected) return;
+    final profile = state.selected;
+    if (profile == null) return;
+    unawaited(_connect(profile));
+  }
+
   Future<void> _toggle() async {
     final l10n = AppLocalizations.of(context);
     final state = Store.instance.state.value;
@@ -332,32 +388,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
     setState(() => _busy = true);
     _armConnectWatchdog();
-    unawaited(Vpn.requestBatteryExemption());
+    // Раньше здесь был системный диалог, который на ряде прошивок «соглашался»,
+    // но не менял настройку. Теперь показываем понятную инструкцию один раз.
+    unawaited(maybeExplainBatteryExemption(context));
     try {
       final outbounds = await outboundsFor(profile);
       final base = baseConfigOf(profile);
-      // DNS для TUN-интерфейса: если включён DNS из подписки и панель прислала
-      // свои серверы — берём первый из них, иначе — выбор пользователя.
-      // Иначе в логах всегда светится 77.88.8.8, даже когда он не выбран.
-      // Старое значение по умолчанию (77.88.8.8) больше не используем: если
-      // пользователь явно не выбирал DNS, берём нейтральный 8.8.8.8.
-      String effectiveDns = settings.dns == '77.88.8.8' ? '8.8.8.8' : settings.dns;
-      if (settings.dnsUsePanel && base != null) {
-        final panelDns = base['dns'];
-        if (panelDns is Map) {
-          final servers = panelDns['servers'];
-          if (servers is List && servers.isNotEmpty) {
-            final first = servers.first;
-            String? addr;
-            if (first is String) addr = first;
-            if (first is Map) addr = first['address'] as String?;
-            if (addr != null && addr.trim().isNotEmpty) effectiveDns = addr.trim();
-          }
-        }
-      }
+      // Один и тот же адрес уходит в Xray-конфиг и в нативный резолвер.
+      // Явно выбранный сервер (включая 77.88.8.8) больше не подменяется.
+      final effectiveDns = effectiveDnsAddress(settings, base?['dns']);
       AppLog.add(
         'vpn',
-        'подключение: ${profile.name} (outbound: ${outbounds.length}, routing: ${base?['routing'] != null})',
+        'подключение: ${profile.name} (outbound: ${outbounds.length}, '
+            'routing: ${base?['routing'] != null}, dns: $effectiveDns '
+            '(${settings.dnsUsePanel ? 'из подписки' : 'свой'}, '
+            '${settings.dnsRoute.wireName}))',
       );
       final ports = await const Xray().freePorts(2);
       final metricsPort = ports.isNotEmpty ? ports[0] : Traffic.defaultPort;

@@ -192,6 +192,22 @@ void main() {
     expect(system['statsOutboundDownlink'], isTrue);
   });
 
+  test('an explicitly chosen DNS is never replaced by another address', () {
+    const panelDns = <String, dynamic>{
+      'servers': ['1.1.1.1'],
+    };
+    expect(
+      effectiveDnsAddress(
+        const Settings(dns: '77.88.8.8', dnsUsePanel: false),
+        panelDns,
+      ),
+      '77.88.8.8',
+    );
+    expect(effectiveDnsAddress(const Settings(), panelDns), '1.1.1.1');
+    expect(effectiveDnsAddress(const Settings(dnsUsePanel: true), null),
+        Settings.defaultDns);
+  });
+
   test('without a subscription DNS the fallback address is used', () {
     final servers = (build()['dns'] as Map)['servers'] as List;
     expect((servers.first as Map)['address'], '8.8.8.8');

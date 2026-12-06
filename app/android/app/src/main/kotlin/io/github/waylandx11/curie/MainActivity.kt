@@ -135,12 +135,55 @@ class MainActivity : FlutterActivity() {
                 // HTTP-метрик libXray, когда включён experimental-режим.
                 "rustTraffic" -> result.success(CurieRustVpnService.currentTraffic())
 
-                // Один раз просим освободить приложение от оптимизации батареи:
-                // иначе Doze режет сеть фонового туннеля и связь рвётся при
-                // долгом простое телефона. Повторно не спрашиваем.
-                "requestBatteryExemption" -> {
-                    requestBatteryExemption()
+                // Статус исключения из оптимизации батареи и флаг показанного
+                // диалога: платформенный системный диалог на некоторых прошивках
+                // «соглашается», но ничего не меняет, поэтому теперь ведём
+                // пользователя в системные настройки через понятный диалог.
+                "batteryExemptionStatus" -> result.success(
+                    HashMap<String, Any>().apply {
+                        val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                        put(
+                            "exempt",
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                pm?.isIgnoringBatteryOptimizations(packageName) == true
+                        )
+                        put(
+                            "shown",
+                            getSharedPreferences("curie_battery", Context.MODE_PRIVATE)
+                                .getBoolean("asked", false)
+                        )
+                    }
+                )
+
+                "markBatteryDialogShown" -> {
+                    getSharedPreferences("curie_battery", Context.MODE_PRIVATE)
+                        .edit().putBoolean("asked", true).apply()
                     result.success(null)
+                }
+
+                "openBatterySettings" -> {
+                    val opened = runCatching {
+                        // Нужен экран настроек батареи именно этого приложения,
+                        // где выбран «Умный» режим и есть пункт «Без ограничений».
+                        // Некоторые прошивки умеют открывать его напрямую.
+                        val uri = Uri.parse("package:$packageName")
+                        val appBattery = Intent("android.settings.APP_BATTERY_SETTINGS").apply {
+                            data = uri
+                            putExtra("package", packageName)
+                        }
+                        val target = if (appBattery.resolveActivity(packageManager) != null) {
+                            appBattery
+                        } else {
+                            // Универсальный запасной вариант: страница «О приложении»,
+                            // оттуда пользователь заходит в «Батарея/Энергопотребление».
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = uri
+                            }
+                        }
+                        startActivity(target)
+                        true
+                    }.getOrDefault(false)
+                    result.success(opened)
                 }
 
                 "status" -> result.success(
@@ -398,21 +441,6 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
-    }
-
-    private fun requestBatteryExemption() {
-        val prefs = getSharedPreferences("curie_battery", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("asked", false)) return
-        prefs.edit().putBoolean("asked", true).apply()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        if (pm?.isIgnoringBatteryOptimizations(packageName) == true) return
-        runCatching {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
-        }
     }
 
     /** Есть ли безлимитная сеть мимо собственного VPN. */

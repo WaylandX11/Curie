@@ -424,13 +424,6 @@ class _GeoAssetsTilesState extends State<_GeoAssetsTiles> {
                     onChanged: (value) =>
                         _change((s) => s.copyWith(geoAssetsAutoUpdate: value)),
                   ),
-                  if (settings.geoAssetsAutoUpdate)
-                    SwitchListTile(
-                      title: Text(l10n.tr('geoAssetsWifiOnly')),
-                      value: settings.geoAssetsWifiOnly,
-                      onChanged: (value) =>
-                          _change((s) => s.copyWith(geoAssetsWifiOnly: value)),
-                    ),
                   SwitchListTile(
                     title: Text(l10n.tr('geoAssetsRestart')),
                     value: settings.geoAssetsRestartXray,
@@ -452,9 +445,6 @@ class _GeoAssetsTilesState extends State<_GeoAssetsTiles> {
                       ),
                     ),
                   ),
-                  if (settings.geoAssetsAutoUpdate &&
-                      settings.geoAssetsWifiOnly)
-                    _hint(context, l10n.tr('geoAssetsSkipMobile')),
                   if (Vpn.status.value == VpnStatus.connected)
                     _hint(context, l10n.tr('reconnectHint')),
                 ],

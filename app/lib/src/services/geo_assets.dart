@@ -8,7 +8,6 @@ import 'package:path_provider/path_provider.dart';
 import '../models/settings.dart';
 import '../models/subscription.dart';
 import 'app_log.dart';
-import 'network_info.dart';
 import 'pick_geo_file.dart';
 import 'store.dart';
 import 'subscription_parser.dart';
@@ -43,8 +42,7 @@ class GeoAssetInfo {
 ///
 /// Файлы лежат в приватном каталоге приложения под фиксированными именами:
 /// Xray находит их через `env."xray.location.asset"` в конфиге. Скачивание идёт
-/// через локальный прокси туннеля, когда туннель поднят, и только по безлимитной
-/// сети, если включён соответствующий переключатель.
+/// через локальный прокси туннеля, когда туннель поднят.
 class GeoAssets {
   static final ValueNotifier<bool> prompt = ValueNotifier(false);
   static final ValueNotifier<int> restartRequested = ValueNotifier(0);
@@ -77,7 +75,6 @@ class GeoAssets {
   static final List<GeoAssetKind> _kinds = GeoAssetKind.values;
 
   static bool _autoBusy = false;
-  static bool _wifiSkipLogged = false;
 
   static String defaultUrl(GeoAssetKind kind) => kind == GeoAssetKind.geoip
       ? Settings.defaultGeoipUrl
@@ -285,17 +282,6 @@ class GeoAssets {
       final settings = Store.instance.state.value.settings;
       if (!force && !settings.geoAssetsAutoUpdate) return false;
       if (!await _hasGeoSubscriptions()) return false;
-
-      if (!force && settings.geoAssetsWifiOnly) {
-        if (!await NetworkInfo.isUnmetered()) {
-          if (!_wifiSkipLogged) {
-            AppLog.add('geo', 'обновление баз отложено: ждём Wi-Fi');
-            _wifiSkipLogged = true;
-          }
-          return false;
-        }
-        _wifiSkipLogged = false;
-      }
 
       if (!force && !isDue(settings)) return false;
 

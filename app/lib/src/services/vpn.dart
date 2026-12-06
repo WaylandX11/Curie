@@ -127,13 +127,41 @@ class Vpn {
 
   static Future<void> disconnect() => _channel.invokeMethod<void>('disconnect');
 
-  /// Просим систему освободить приложение от оптимизации батареи: один раз,
-  /// чтобы Doze не резал сеть туннеля при долгом простое телефона.
-  static Future<void> requestBatteryExemption() async {
+  /// Состояние исключения из оптимизации батареи: `exempt` — уже снято,
+  /// `shown` — диалог с инструкцией уже показывался.
+  static Future<Map<String, bool>> batteryExemptionStatus() async {
+    if (!Platform.isAndroid) return {'exempt': true, 'shown': true};
     try {
-      await _channel.invokeMethod<void>('requestBatteryExemption');
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'batteryExemptionStatus',
+      );
+      return {
+        'exempt': (raw?['exempt'] as bool?) ?? false,
+        'shown': (raw?['shown'] as bool?) ?? false,
+      };
     } on Object {
-      // Не критично: без этого туннель может работать хуже в фоне, но не ломается.
+      return {'exempt': false, 'shown': true};
+    }
+  }
+
+  /// Открываем системный экран «Энергопотребление»: пользователь сам ставит
+  /// Curie в режим «Без ограничений». Возвращает true, если экран открыт.
+  static Future<bool> openBatterySettings() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('openBatterySettings')) ?? false;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Отмечаем, что диалог с инструкцией показан: больше не навязываемся.
+  static Future<void> markBatteryDialogShown() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('markBatteryDialogShown');
+    } on Object {
+      // Не критично: в крайнем случае диалог появится ещё раз.
     }
   }
 

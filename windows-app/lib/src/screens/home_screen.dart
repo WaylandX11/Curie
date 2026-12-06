@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import '../models/app_state.dart';
 import '../models/profile.dart';
+import '../models/settings.dart';
 import '../models/subscription.dart';
 import '../services/app_log.dart';
 import '../services/connection.dart';
@@ -31,6 +32,11 @@ import '../widgets/update_dialog.dart';
 import 'log_screen.dart';
 import 'subscriptions_screen.dart';
 
+/// Подпись настроек DNS: по её изменению переподключаем туннель, иначе
+/// переключатели сохраняются, но продолжает работать старый конфиг.
+String _dnsOf(Settings settings) =>
+    '${settings.dns}|${settings.dnsUsePanel}|${settings.dnsRoute.wireName}';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -50,11 +56,15 @@ class _HomeScreenState extends State<HomeScreen> {
   CheckResult? _lastCheck;
   int _geoRestartSeen = 0;
   bool _restartingGeo = false;
+  String? _dnsSignature;
 
   @override
   void initState() {
     super.initState();
     _status = Vpn.status.value;
+    final initialSettings = Store.instance.state.value.settings;
+    _dnsSignature = _dnsOf(initialSettings);
+    Store.instance.state.addListener(_onSettingsChanged);
     Vpn.status.addListener(_onStatus);
     UpdateNotifier.coreDialog.addListener(_onCoreDialog);
     GeoAssets.prompt.addListener(_onGeoPrompt);
@@ -72,12 +82,31 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    Store.instance.state.removeListener(_onSettingsChanged);
     Vpn.status.removeListener(_onStatus);
     UpdateNotifier.coreDialog.removeListener(_onCoreDialog);
     GeoAssets.prompt.removeListener(_onGeoPrompt);
     GeoAssets.restartRequested.removeListener(_onGeoRestart);
     _ticker?.cancel();
     super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    final state = Store.instance.state.value;
+
+    // Настройки DNS читаются только при подключении: без переподключения
+    // «Из подписки» / «Свой» и «Через туннель» ничего не меняют.
+    final dns = _dnsOf(state.settings);
+    if (_dnsSignature != null && dns != _dnsSignature) {
+      _dnsSignature = dns;
+      if (!_busy &&
+          Vpn.status.value == VpnStatus.connected &&
+          state.selected != null) {
+        unawaited(_connect(state.selected!));
+      }
+    } else {
+      _dnsSignature = dns;
+    }
   }
 
   void _onCoreDialog() {
@@ -261,9 +290,14 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final outbounds = await outboundsFor(profile);
       final base = baseConfigOf(profile);
+      // Один и тот же адрес уходит в конфиг и показывается в журнале.
+      final effectiveDns = effectiveDnsAddress(settings, base?['dns']);
       AppLog.add(
         'vpn',
-        'подключение: ${profile.name} (outbound: ${outbounds.length}, routing: ${base?['routing'] != null})',
+        'подключение: ${profile.name} (outbound: ${outbounds.length}, '
+            'routing: ${base?['routing'] != null}, dns: $effectiveDns '
+            '(${settings.dnsUsePanel ? 'из подписки' : 'свой'}, '
+            '${settings.dnsRoute.wireName}))',
       );
       final ports = await const Xray().freePorts(2);
       final metricsPort = ports.isNotEmpty ? ports[0] : Traffic.defaultPort;
@@ -463,6 +497,34 @@ class _HomeScreenState extends State<HomeScreen> {
                 Center(child: _statusLabel(l10n, theme, selected)),
                 const SizedBox(height: 12),
                 _updateBanner(l10n, theme),
+                if (state.profiles.isNotEmpty && subscription != null) ...[
+                  Text(
+                    l10n.tr('manualLinks').toUpperCase(),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ProviderCard(
+                    profiles: state.profiles,
+                    selectedId: selected?.id,
+                    updateHours: state.settings.subscriptionUpdateHours,
+                    subscription: null,
+                    onSelect: _select,
+                    onRefresh: null,
+                    onPing: () => _ping(state.profiles),
+                    onManage: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SubscriptionsScreen(),
+                      ),
+                    ),
+                    onEdit: _editProfile,
+                    expanded: null,
+                    onExpandedChanged: null,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (group.isNotEmpty) ...[
                   Text(
                     l10n.tr('currentProvider').toUpperCase(),

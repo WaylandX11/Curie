@@ -85,6 +85,8 @@ void main() {
   test('new scheduler and log settings survive a storage round trip', () {
     const settings = Settings(
       subscriptionUpdateHours: 6,
+      subscriptionUpdateHoursCustom: true,
+      autoConnectOnLaunch: true,
       xrayLogEnabled: false,
       xrayLogLevel: XrayLogLevel.error,
       xrayLogRetentionHours: 72,
@@ -94,11 +96,19 @@ void main() {
     final restored = Settings.fromJson(settings.toJson());
 
     expect(restored.subscriptionUpdateHours, 6);
+    expect(restored.subscriptionUpdateHoursCustom, isTrue);
+    expect(restored.autoConnectOnLaunch, isTrue);
     expect(restored.xrayLogEnabled, isFalse);
     expect(restored.xrayLogLevel, XrayLogLevel.error);
     expect(restored.xrayLogRetentionHours, 72);
     expect(restored.lastNotifiedCoreVersion, '26.11.9');
     expect(restored.pendingUpdate, '{"version":"26.11.25.0900"}');
+  });
+
+  test('auto-connect is off by default and survives a round trip', () {
+    expect(const Settings().autoConnectOnLaunch, isFalse);
+    final restored = Settings.fromJson({'autoConnectOnLaunch': true});
+    expect(restored.autoConnectOnLaunch, isTrue);
   });
 
   test('manual hours are clamped to a sane range', () {
@@ -124,7 +134,8 @@ void main() {
     expect(PingMode.fromName('icmp'), PingMode.tcp);
     expect(PingMode.fromName('tcp'), PingMode.tcp);
     expect(PingMode.fromName('http'), PingMode.proxy);
-    expect(PingMode.fromName(null), PingMode.proxy);
+    expect(PingMode.fromName(null), PingMode.tcp);
+    expect(const Settings().pingMode, PingMode.tcp);
 
     final restored = Settings.fromJson(
       const Settings(pingMode: PingMode.tcp).toJson(),

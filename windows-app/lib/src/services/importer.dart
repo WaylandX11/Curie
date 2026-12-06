@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
+
 import '../models/profile.dart';
+import 'app_log.dart';
 import 'store.dart';
 import 'subscriptions.dart';
 import 'subscription_service.dart';
@@ -81,8 +84,13 @@ class Importer {
             outbound: outbounds.first,
             fallbackName: fallbackName ?? _nameFromLink(link) ?? link,
           ));
-        } on Object {
-          // Битая ссылка не мешает остальным.
+        } on Object catch (e) {
+          // Битая ссылка не мешает остальным, но причина должна быть видна
+          // в журнале: раньше импорт молча возвращал «нет серверов».
+          final host = Uri.tryParse(link)?.host ?? '';
+          final message = 'ссылка $host не разобрана: $e';
+          AppLog.add('import', message);
+          debugPrint('Curie: $message');
         }
       }
       if (added.isEmpty) {

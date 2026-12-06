@@ -41,6 +41,8 @@ void main() {
     await tester.tap(find.text('Connection'));
     await tester.pumpAndSettle();
     expect(find.text('Update subscriptions automatically'), findsOneWidget);
+    expect(find.text('Auto-connect'), findsOneWidget);
+    expect(find.text('Connect on app launch'), findsOneWidget);
     expect(find.text('Device ID (HWID)'), findsOneWidget);
   });
 

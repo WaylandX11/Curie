@@ -86,7 +86,8 @@ class AppLocalizations {
     'updateManual': 'Manual updates',
     'autoUpdate': 'Update subscriptions automatically',
     'autoUpdateHours': 'Update interval, hours',
-    'autoUpdateHoursHint': 'Panel suggests {panel} h',
+    'autoConnect': 'Auto-connect',
+    'autoConnectDescription': 'Connect on app launch',
     'errorHttp': 'the panel returned HTTP {code}',
     'errorHwidLimit': 'device limit reached. Remove an unused device in the panel or ask the provider to raise the limit',
     'errorHwidRequired':
@@ -98,6 +99,27 @@ class AppLocalizations {
     // HWID
     'hwid': 'Device ID (HWID)',
     'hwidDescription': 'Send a device ID to the panel. Needed only if the provider limits the number of devices.',
+
+    // subscriptions
+    'refreshOnLaunch': 'Update subscriptions on launch',
+    'refreshOnLaunchDescription': 'Automatically refresh all subscriptions when the app starts.',
+
+    // direct access for Russian apps
+    'directAppsTitle': 'Send Russian apps directly',
+    'directAppsBody':
+        'Found apps on this device: {count}. Send them to the internet directly, bypassing the VPN? Banks, government services and stores usually work more reliably this way.',
+    'directAppsEnable': 'Enable',
+    'directAppsLater': 'Not now',
+    'directAppsSettings': 'Russian apps directly',
+    'directAppsSettingsHint': 'Find installed apps and route them around the tunnel',
+    'directAppsNone': 'No matching apps installed',
+
+    // battery optimization
+    'batteryDialogTitle': 'Unrestricted background operation',
+    'batteryDialogBody':
+        'For the VPN to stay connected while the screen is off, disable battery optimization for Curie. We will open the app settings — choose “Battery” or “Power usage” and set it to “Unrestricted” instead of the smart mode. You can also do this later in Android settings.',
+    'batteryDialogOpen': 'Open settings',
+    'batteryDialogLater': 'Later',
 
     // настройки
     'settings': 'Settings',
@@ -271,7 +293,6 @@ class AppLocalizations {
     'geoAssetsReady': 'Geo files are ready',
     'geoAssetsLater': 'Later',
     'geoAssetsAutoUpdate': 'Update geo files automatically',
-    'geoAssetsWifiOnly': 'Over Wi-Fi only',
     'geoAssetsRestart': 'Restart Xray after update',
     'geoAssetsInterval': 'Geo files update interval, hours',
     'geoAssetsGeoipUrl': 'geoip.dat URL',
@@ -286,7 +307,6 @@ class AppLocalizations {
     'geoAssetsFailed': 'Could not update {file}: {error}',
     'geoAssetsInvalid': 'The file is empty or has the wrong format',
     'geoAssetsBadUrl': 'Enter an http(s) URL',
-    'geoAssetsSkipMobile': 'Waiting for Wi-Fi',
     'geoAssetsDefaultHint': 'Default: {url}',
     'genericError': 'Something went wrong: {error}',
   };
@@ -346,7 +366,8 @@ class AppLocalizations {
     'updateManual': 'Обновление вручную',
     'autoUpdate': 'Обновлять подписки автоматически',
     'autoUpdateHours': 'Интервал обновления, часы',
-    'autoUpdateHoursHint': 'Панель предлагает {panel} ч',
+    'autoConnect': 'Автоподключение',
+    'autoConnectDescription': 'Подключаться при запуске приложения',
     'errorHttp': 'панель ответила HTTP {code}',
     'errorHwidLimit': 'достигнут лимит устройств. Удалите лишнее устройство в панели или попросите провайдера поднять лимит',
     'errorHwidRequired':
@@ -357,6 +378,27 @@ class AppLocalizations {
 
     'hwid': 'Идентификатор устройства (HWID)',
     'hwidDescription': 'Отправлять панели идентификатор устройства. Нужно, только если провайдер ограничивает число устройств.',
+
+    // subscriptions
+    'refreshOnLaunch': 'Обновлять подписки при запуске',
+    'refreshOnLaunchDescription': 'Автоматически обновлять все подписки при запуске приложения.',
+
+    // прямой доступ для российских приложений
+    'directAppsTitle': 'Пустить российские приложения напрямую',
+    'directAppsBody':
+        'Найдено приложений: {count}. Отправлять их в интернет напрямую, мимо VPN? Банки, госуслуги и магазины обычно работают так стабильнее.',
+    'directAppsEnable': 'Включить',
+    'directAppsLater': 'Не сейчас',
+    'directAppsSettings': 'Российские приложения напрямую',
+    'directAppsSettingsHint': 'Найти установленные приложения и пустить их мимо туннеля',
+    'directAppsNone': 'Подходящие приложения не найдены',
+
+    // оптимизация батареи
+    'batteryDialogTitle': 'Работа в фоне без ограничений',
+    'batteryDialogBody':
+        'Чтобы VPN оставался подключённым при выключенном экране, снимите для Curie ограничения батареи. Откроем настройки приложения — выберите «Батарея» или «Энергопотребление» и установите «Без ограничений» вместо «Умного» режима. Это можно сделать и позже в настройках Android.',
+    'batteryDialogOpen': 'Открыть настройки',
+    'batteryDialogLater': 'Позже',
 
     'settings': 'Настройки',
     'on': 'Вкл',
@@ -526,7 +568,6 @@ class AppLocalizations {
     'geoAssetsReady': 'Geo-файлы готовы',
     'geoAssetsLater': 'Позже',
     'geoAssetsAutoUpdate': 'Обновлять geo-файлы автоматически',
-    'geoAssetsWifiOnly': 'Только по Wi-Fi',
     'geoAssetsRestart': 'Перезапускать Xray после обновления',
     'geoAssetsInterval': 'Интервал обновления geo-файлов, часы',
     'geoAssetsGeoipUrl': 'URL geoip.dat',
@@ -541,7 +582,6 @@ class AppLocalizations {
     'geoAssetsFailed': 'Не удалось обновить {file}: {error}',
     'geoAssetsInvalid': 'Файл пуст или имеет неверный формат',
     'geoAssetsBadUrl': 'Введите адрес http(s)',
-    'geoAssetsSkipMobile': 'Ждём Wi-Fi',
     'geoAssetsDefaultHint': 'По умолчанию: {url}',
     'genericError': 'Что-то пошло не так: {error}',
   };

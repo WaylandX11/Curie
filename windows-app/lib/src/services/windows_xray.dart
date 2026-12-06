@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../models/profile.dart';
 import 'share_link_parser.dart';
 
 /// Серверная часть «моста» для Windows.
@@ -110,12 +109,10 @@ class WindowsXray {
     return outbounds;
   }
 
-  /// Замена `pingBatch` из libXray.
-  ///
-  /// libXray поднимает каждый outbound и делает запрос через него. Здесь
-  /// измеряется TCP (для TLS — ещё и рукопожатие) до адреса узла: это те же
-  /// данные, которые в UI показывает режим пинга TCP, и он не требует
-  /// дополнительного процесса Xray на время замера.
+  /// Реальный GET через узел: поднимаем xray.exe с локальным HTTP-входом и
+  /// гоним запрос через выбранный outbound. Раньше здесь был TCP-connect,
+  /// из-за чего «через прокси» показывало те же цифры, что и режим TCP, а
+  /// неудачные пробы публиковались как успешные.
   static Future<List<Map<String, dynamic>>> pingBatch(
     List<Object?> configs, {
     required int timeoutSeconds,
@@ -127,20 +124,11 @@ class WindowsXray {
 
     for (final item in configs) {
       try {
-        final probe = _probeTarget(item);
-        if (probe == null) {
-          results.add({
-            'success': false,
-            'error': 'нет адреса узла',
-          });
-          continue;
-        }
-        final ms = await _measure(
-          address: probe.address,
-          port: probe.port,
-          serverName: probe.serverName,
-          alpn: probe.alpn,
+        final ms = await _measureThroughProxy(
+          item: item,
+          url: url.trim().isEmpty ? 'https://www.gstatic.com/generate_204' : url,
           timeout: timeout,
+          warm: warm,
         );
         results.add({'success': true, 'delay': ms});
       } on Object catch (e) {
@@ -150,87 +138,135 @@ class WindowsXray {
     return results;
   }
 
-  static ({String address, int port, String? serverName, List<String>? alpn})?
-      _probeTarget(Object? item) {
+  static Future<int> _measureThroughProxy({
+    required Object? item,
+    required String url,
+    required Duration timeout,
+    required bool warm,
+  }) async {
+    final executable = findExecutable();
+    if (executable == null) {
+      throw const WindowsXrayException(
+        'xray.exe не найден. Положите его рядом с Curie.exe '
+        'или задайте CURIE_XRAY_EXE.',
+      );
+    }
+    final probe = _probeConfig(item);
+    if (probe == null) {
+      throw const WindowsXrayException('нет адреса узла');
+    }
+
+    final ports = await freePorts(1);
+    if (ports.isEmpty) {
+      throw const WindowsXrayException('нет свободного порта');
+    }
+    final port = ports.first;
+
+    final decoded = jsonDecode(probe.raw);
+    if (decoded is! Map) {
+      throw const WindowsXrayException('битый конфиг узла');
+    }
+    final configForPing = <String, dynamic>{
+      'log': {'loglevel': 'none'},
+      'inbounds': [
+        {
+          'tag': 'curie-ping-in',
+          'listen': '127.0.0.1',
+          'port': port,
+          'protocol': 'http',
+          'settings': {'auth': 'noauth'},
+        },
+      ],
+      'outbounds': decoded['outbounds'],
+      if (probe.tag != null)
+        'routing': {
+          'rules': [
+            {
+              'type': 'field',
+              'inboundTag': ['curie-ping-in'],
+              'outboundTag': probe.tag,
+            },
+          ],
+        },
+    };
+
+    final dir = await Directory.systemTemp.createTemp('curie-ping-');
+    final file = File(_join(dir.path, 'config.json'));
+    Process? process;
+    HttpClient? client;
+    try {
+      await file.writeAsString(jsonEncode(configForPing));
+      process = await Process.start(executable, ['-c', file.path]);
+      unawaited(process.stdout.drain<void>());
+      unawaited(process.stderr.drain<void>());
+
+      client = HttpClient()..findProxy = (uri) => 'PROXY 127.0.0.1:$port';
+      client.connectionTimeout = timeout;
+
+      var last = 0;
+      for (var run = 0; run < (warm ? 2 : 1); run++) {
+        final watch = Stopwatch()..start();
+        HttpClientResponse? response;
+        // Ядро может ещё не принять слушатель: первый запрос иногда закрывается
+        // до заголовков. Повторяем, пока не пройдёт, но не дольше тайм-аута.
+        for (var attempt = 0; attempt < 3; attempt++) {
+          try {
+            final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
+            response = await request.close().timeout(timeout);
+            await response.drain<void>();
+            break;
+          } on Object catch (e) {
+            // Повторяем только гонку старта ядра. Мёртвый узел должен
+            // возвращать ошибку сразу, а не умножать тайм-аут на три.
+            final startupRace = e is HttpException &&
+                e.message.contains('Connection closed before full header');
+            if (!startupRace || attempt == 2) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
+        watch.stop();
+        final code = response?.statusCode ?? 0;
+        if (code < 200 || code >= 400) {
+          throw WindowsXrayException('HTTP $code');
+        }
+        last = watch.elapsedMilliseconds;
+      }
+      return last;
+    } finally {
+      client?.close();
+      process?.kill();
+      if (process != null) {
+        await process.exitCode.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => -1,
+        );
+      }
+      try {
+        await dir.delete(recursive: true);
+      } on Object {
+        // Временный каталог мог быть ещё занят ядром — не важно.
+      }
+    }
+  }
+
+  static ({String raw, String? tag})? _probeConfig(Object? item) {
     if (item is! Map) return null;
     final map = item.cast<String, dynamic>();
     final raw = map['xrayJson'] as String?;
     if (raw == null) return null;
     final decoded = jsonDecode(raw);
     if (decoded is! Map) return null;
-    final config = decoded.cast<String, dynamic>();
-    final outbounds = (config['outbounds'] as List?)
+    final outbounds = (decoded['outbounds'] as List?)
             ?.whereType<Map>()
             .map((e) => e.cast<String, dynamic>())
             .toList() ??
         const <Map<String, dynamic>>[];
     if (outbounds.isEmpty) return null;
-
-    final tag = map['outboundTag'] as String?;
-    final outbound = (tag == null
-            ? null
-            : outbounds.where((element) => element['tag'] == tag).firstOrNull) ??
-        outbounds.first;
-
-    final details = outboundDetails(outbound);
-    final address = details.address?.trim();
-    final port = details.port;
-    if (address == null || address.isEmpty || port == null || port <= 0) {
-      return null;
-    }
-
-    final stream =
-        (outbound['streamSettings'] as Map?)?.cast<String, dynamic>() ??
-            const <String, dynamic>{};
-    final tls = (stream['tlsSettings'] as Map?)?.cast<String, dynamic>();
-    final reality =
-        (stream['realitySettings'] as Map?)?.cast<String, dynamic>();
-    final xtls = (stream['xtlsSettings'] as Map?)?.cast<String, dynamic>();
-    final serverName = (tls?['serverName'] ??
-            reality?['serverName'] ??
-            xtls?['serverName']) as String?;
-    final alpnRaw = tls?['alpn'];
-    return (
-      address: address,
-      port: port,
-      serverName: serverName?.trim(),
-      alpn: alpnRaw is List ? alpnRaw.whereType<String>().toList() : null,
-    );
-  }
-
-  static Future<int> _measure({
-    required String address,
-    required int port,
-    required String? serverName,
-    required List<String>? alpn,
-    required Duration timeout,
-  }) async {
-    final watch = Stopwatch()..start();
-    Socket? socket;
-    try {
-      final raw = await Socket.connect(address, port, timeout: timeout);
-      socket = raw;
-      if (serverName != null) {
-        final remaining = timeout - watch.elapsed;
-        if (remaining <= Duration.zero) {
-          throw TimeoutException('таймаут TLS', Duration.zero);
-        }
-        final secure = await SecureSocket.secure(
-          raw,
-          host: serverName.isEmpty ? address : serverName,
-          onBadCertificate: (_) => true,
-          supportedProtocols: alpn,
-        ).timeout(remaining);
-        socket = null;
-        secure.destroy();
-      }
-      watch.stop();
-      return watch.elapsedMilliseconds;
-    } on Object {
-      return timeout.inMilliseconds + 1000;
-    } finally {
-      socket?.destroy();
-    }
+    final requested = map['outboundTag'] as String?;
+    final tag = requested != null && outbounds.any((e) => e['tag'] == requested)
+        ? requested
+        : outbounds.first['tag'] as String?;
+    return (raw: raw, tag: tag);
   }
 
   static String _join(String a, String b, [String? c, String? d]) {

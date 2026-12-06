@@ -11,6 +11,7 @@ import '../services/app_log.dart';
 import '../services/apps.dart';
 import '../services/core.dart';
 import '../services/device_identity.dart';
+import '../services/direct_apps.dart';
 import '../services/geo_assets.dart';
 import '../services/locale_controller.dart';
 import '../services/store.dart';
@@ -20,6 +21,7 @@ import '../services/update_notifier.dart';
 import '../services/vpn.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/direct_apps_dialog.dart';
 import '../widgets/update_dialog.dart';
 import 'app_picker_screen.dart';
 import 'log_screen.dart';
@@ -114,7 +116,8 @@ Future<void> _pickPingProfile(BuildContext context) async {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final profile in PingProfile.values)
+          for (final profile
+              in PingProfile.values.where((p) => p != PingProfile.keepAlive))
             ListTile(
               leading: Icon(
                 profile == settings.pingProfile
@@ -425,13 +428,6 @@ class _GeoAssetsTilesState extends State<_GeoAssetsTiles> {
                     onChanged: (value) =>
                         _change((s) => s.copyWith(geoAssetsAutoUpdate: value)),
                   ),
-                  if (settings.geoAssetsAutoUpdate)
-                    SwitchListTile(
-                      title: Text(l10n.tr('geoAssetsWifiOnly')),
-                      value: settings.geoAssetsWifiOnly,
-                      onChanged: (value) =>
-                          _change((s) => s.copyWith(geoAssetsWifiOnly: value)),
-                    ),
                   SwitchListTile(
                     title: Text(l10n.tr('geoAssetsRestart')),
                     value: settings.geoAssetsRestartXray,
@@ -453,9 +449,6 @@ class _GeoAssetsTilesState extends State<_GeoAssetsTiles> {
                       ),
                     ),
                   ),
-                  if (settings.geoAssetsAutoUpdate &&
-                      settings.geoAssetsWifiOnly)
-                    _hint(context, l10n.tr('geoAssetsSkipMobile')),
                   if (Vpn.status.value == VpnStatus.connected)
                     _hint(context, l10n.tr('reconnectHint')),
                 ],
@@ -747,6 +740,25 @@ class RoutingSettingsScreen extends StatelessWidget {
                                 ),
                               ),
                       ),
+                    if (Apps.isSupported)
+                      ListTile(
+                        leading: const Icon(Icons.alt_route),
+                        title: Text(l10n.tr('directAppsSettings')),
+                        subtitle: Text(l10n.tr('directAppsSettingsHint')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final found = await DirectApps.installedMatches();
+                          if (!context.mounted) return;
+                          if (found.isEmpty) {
+                            showMessage(
+                              context,
+                              l10n.tr('directAppsNone'),
+                            );
+                            return;
+                          }
+                          await showDirectAppsDialog(context, apps: found);
+                        },
+                      ),
                   ],
                 ),
                 _group(
@@ -778,15 +790,6 @@ class ConnectionSettingsScreen extends StatelessWidget {
           valueListenable: Store.instance.state,
           builder: (context, state, _) {
             final settings = state.settings;
-            final panelHours =
-                state.subscriptions
-                    .map((s) => s.updateIntervalHours)
-                    .toSet()
-                    .toList()
-                  ..sort();
-            final panelHint = panelHours.isEmpty
-                ? '—'
-                : panelHours.map((h) => '$h').join(', ');
 
             return ListView(
               padding: const EdgeInsets.only(bottom: 32),
@@ -803,13 +806,18 @@ class ConnectionSettingsScreen extends StatelessWidget {
                         (s) => s.copyWith(autoUpdateSubscriptions: value),
                       ),
                     ),
+                    SwitchListTile(
+                      title: Text(l10n.tr('refreshOnLaunch')),
+                      subtitle: Text(l10n.tr('refreshOnLaunchDescription')),
+                      value: settings.refreshSubscriptionsOnLaunch,
+                      onChanged: (value) => _change(
+                        (s) => s.copyWith(refreshSubscriptionsOnLaunch: value),
+                      ),
+                    ),
                     ListTile(
                       leading: const Icon(Icons.schedule),
                       title: Text(l10n.tr('autoUpdateHours')),
-                      subtitle: Text(
-                        '${settings.subscriptionUpdateHours} · '
-                        '${l10n.fmt('autoUpdateHoursHint', {'panel': panelHint})}',
-                      ),
+                      subtitle: Text('${settings.subscriptionUpdateHours}'),
                       onTap: () => _editHours(
                         context,
                         title: l10n.tr('autoUpdateHours'),
@@ -817,8 +825,20 @@ class ConnectionSettingsScreen extends StatelessWidget {
                         min: Settings.minSubscriptionUpdateHours,
                         max: Settings.maxSubscriptionUpdateHours,
                         save: (hours) => _change(
-                          (s) => s.copyWith(subscriptionUpdateHours: hours),
+                          (s) => s.copyWith(
+                            subscriptionUpdateHours: hours,
+                            subscriptionUpdateHoursCustom: true,
+                          ),
                         ),
+                      ),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.power_settings_new),
+                      title: Text(l10n.tr('autoConnect')),
+                      subtitle: Text(l10n.tr('autoConnectDescription')),
+                      value: settings.autoConnectOnLaunch,
+                      onChanged: (value) => _change(
+                        (s) => s.copyWith(autoConnectOnLaunch: value),
                       ),
                     ),
                     SwitchListTile(

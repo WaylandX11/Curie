@@ -105,10 +105,11 @@ enum PingMode {
 
   static PingMode fromName(String? name) => switch (name) {
     'tcp' => PingMode.tcp,
-    // 'icmp' больше не поддерживается телефонами, 'http' означало замер
-    // через узел. Старые настройки мигрируют на рабочие режимы.
+    // 'icmp' больше не поддерживается телефонами. 'http' исторически значило
+    // замер через узел — явно выбранный старый режим сохраняем как proxy.
     'icmp' => PingMode.tcp,
-    _ => PingMode.proxy,
+    'http' => PingMode.proxy,
+    _ => PingMode.tcp,
   };
 
   String get wireName => name;
@@ -187,8 +188,8 @@ class Settings {
   static const minPingTimeout = 5;
   static const maxPingTimeout = 15;
 
-  /// Ручной интервал автообновления подписок. Панель всё равно сообщает свой
-  /// `profile-update-interval`, но пользовательский выбор важнее.
+  /// Интервал, который используется, если панель не сообщила свой
+  /// `profile-update-interval` и пользователь ничего не выбирал вручную.
   static const defaultSubscriptionUpdateHours = 12;
   static const minSubscriptionUpdateHours = 1;
   static const maxSubscriptionUpdateHours = 168;
@@ -220,7 +221,6 @@ class Settings {
     this.dnsRoute = DnsRoute.tunnel,
     this.bypassLan = true,
     this.geoAssetsAutoUpdate = true,
-    this.geoAssetsWifiOnly = true,
     this.geoAssetsRestartXray = true,
     this.geoAssetsUpdateHours = defaultGeoAssetsUpdateHours,
     this.geoipUrl = defaultGeoipUrl,
@@ -232,8 +232,12 @@ class Settings {
     this.geositeSha256,
     this.autoUpdateSubscriptions = true,
     this.subscriptionUpdateHours = defaultSubscriptionUpdateHours,
+    this.subscriptionUpdateHoursCustom = false,
+    this.refreshSubscriptionsOnLaunch = true,
+    this.autoConnectOnLaunch = false,
+    this.directAppsPromptShown = false,
     this.sendHwid = true,
-    this.pingMode = PingMode.proxy,
+    this.pingMode = PingMode.tcp,
     this.pingProfile = PingProfile.single,
     this.pingTimeoutSeconds = minPingTimeout,
     this.pingUrl = defaultPingUrl,
@@ -273,7 +277,6 @@ class Settings {
 
   /// Обновление geoip.dat/geosite.dat, нужных правилам geoip:/geosite:.
   final bool geoAssetsAutoUpdate;
-  final bool geoAssetsWifiOnly;
   final bool geoAssetsRestartXray;
   final int geoAssetsUpdateHours;
   final String geoipUrl;
@@ -286,9 +289,25 @@ class Settings {
 
   final bool autoUpdateSubscriptions;
 
-  /// Во сколько часов обновлять подписки, когда автообновление включено.
-  /// Перекрывает интервал из заголовка панели.
+  /// Фактический интервал обновления подписок. Если пользователь его не
+  /// менял, сюда записывается значение из панели (или 12 ч, если панель его
+  /// не сообщила). `subscriptionUpdateHoursCustom` защищает ручной выбор от
+  /// перезаписи при следующем обновлении подписки.
   final int subscriptionUpdateHours;
+
+  /// Интервал выбран пользователем вручную — панель больше его не меняет.
+  final bool subscriptionUpdateHoursCustom;
+
+  /// Подключать последний выбранный узел при запуске приложения.
+  final bool autoConnectOnLaunch;
+
+  /// Обновлять все подписки автоматически при запуске приложения.
+  /// Включено по умолчанию; отключается в настройках.
+  final bool refreshSubscriptionsOnLaunch;
+
+  /// Пользователь уже видел предложение пустить российские приложения
+  /// напрямую. Предложение показываем один раз, чтобы не мешать при запуске.
+  final bool directAppsPromptShown;
 
   /// Отправлять панели идентификатор устройства. Включено по умолчанию:
   /// многие панели требуют HWID для лимита устройств. Отключается в настройках.
@@ -363,7 +382,6 @@ class Settings {
     DnsRoute? dnsRoute,
     bool? bypassLan,
     bool? geoAssetsAutoUpdate,
-    bool? geoAssetsWifiOnly,
     bool? geoAssetsRestartXray,
     int? geoAssetsUpdateHours,
     String? geoipUrl,
@@ -375,6 +393,10 @@ class Settings {
     String? geositeSha256,
     bool? autoUpdateSubscriptions,
     int? subscriptionUpdateHours,
+    bool? subscriptionUpdateHoursCustom,
+    bool? autoConnectOnLaunch,
+    bool? refreshSubscriptionsOnLaunch,
+    bool? directAppsPromptShown,
     bool? sendHwid,
     PingMode? pingMode,
     PingProfile? pingProfile,
@@ -405,7 +427,6 @@ class Settings {
     dnsRoute: dnsRoute ?? this.dnsRoute,
     bypassLan: bypassLan ?? this.bypassLan,
     geoAssetsAutoUpdate: geoAssetsAutoUpdate ?? this.geoAssetsAutoUpdate,
-    geoAssetsWifiOnly: geoAssetsWifiOnly ?? this.geoAssetsWifiOnly,
     geoAssetsRestartXray: geoAssetsRestartXray ?? this.geoAssetsRestartXray,
     geoAssetsUpdateHours: geoAssetsUpdateHours ?? this.geoAssetsUpdateHours,
     geoipUrl: geoipUrl ?? this.geoipUrl,
@@ -419,6 +440,13 @@ class Settings {
         autoUpdateSubscriptions ?? this.autoUpdateSubscriptions,
     subscriptionUpdateHours:
         subscriptionUpdateHours ?? this.subscriptionUpdateHours,
+    subscriptionUpdateHoursCustom:
+        subscriptionUpdateHoursCustom ?? this.subscriptionUpdateHoursCustom,
+    autoConnectOnLaunch: autoConnectOnLaunch ?? this.autoConnectOnLaunch,
+    refreshSubscriptionsOnLaunch:
+        refreshSubscriptionsOnLaunch ?? this.refreshSubscriptionsOnLaunch,
+    directAppsPromptShown:
+        directAppsPromptShown ?? this.directAppsPromptShown,
     sendHwid: sendHwid ?? this.sendHwid,
     pingMode: pingMode ?? this.pingMode,
     pingProfile: pingProfile ?? this.pingProfile,
@@ -453,7 +481,6 @@ class Settings {
     'dnsRoute': dnsRoute.wireName,
     'bypassLan': bypassLan,
     'geoAssetsAutoUpdate': geoAssetsAutoUpdate,
-    'geoAssetsWifiOnly': geoAssetsWifiOnly,
     'geoAssetsRestartXray': geoAssetsRestartXray,
     'geoAssetsUpdateHours': geoAssetsUpdateHours,
     'geoipUrl': geoipUrl,
@@ -467,6 +494,10 @@ class Settings {
     if (geositeSha256 != null) 'geositeSha256': geositeSha256,
     'autoUpdateSubscriptions': autoUpdateSubscriptions,
     'subscriptionUpdateHours': subscriptionUpdateHours,
+    'subscriptionUpdateHoursCustom': subscriptionUpdateHoursCustom,
+    'autoConnectOnLaunch': autoConnectOnLaunch,
+    'refreshSubscriptionsOnLaunch': refreshSubscriptionsOnLaunch,
+    'directAppsPromptShown': directAppsPromptShown,
     'sendHwid': sendHwid,
     'pingMode': pingMode.wireName,
     'pingProfile': pingProfile.wireName,
@@ -549,9 +580,6 @@ class Settings {
       geoAssetsAutoUpdate: upgradeDefaults
           ? true
           : ((json['geoAssetsAutoUpdate'] as bool?) ?? true),
-      geoAssetsWifiOnly: upgradeDefaults
-          ? true
-          : ((json['geoAssetsWifiOnly'] as bool?) ?? true),
       geoAssetsRestartXray: upgradeDefaults
           ? true
           : ((json['geoAssetsRestartXray'] as bool?) ?? true),
@@ -571,6 +599,13 @@ class Settings {
       geositeSha256: json['geositeSha256'] as String?,
       autoUpdateSubscriptions:
           (json['autoUpdateSubscriptions'] as bool?) ?? true,
+      subscriptionUpdateHoursCustom:
+          (json['subscriptionUpdateHoursCustom'] as bool?) ?? false,
+      autoConnectOnLaunch: (json['autoConnectOnLaunch'] as bool?) ?? false,
+      refreshSubscriptionsOnLaunch:
+          (json['refreshSubscriptionsOnLaunch'] as bool?) ?? true,
+      directAppsPromptShown:
+          (json['directAppsPromptShown'] as bool?) ?? false,
       subscriptionUpdateHours: hours < minSubscriptionUpdateHours
           ? minSubscriptionUpdateHours
           : (hours > maxSubscriptionUpdateHours

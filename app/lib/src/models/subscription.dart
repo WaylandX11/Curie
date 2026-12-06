@@ -145,32 +145,20 @@ class Subscription {
         .toString();
   }
 
-  /// Иерархия интервала обновления:
-  ///   1. явная настройка пользователя (overrideHours, если отличается от
-  ///      значения по умолчанию);
-  ///   2. интервал из подписки (profile-update-interval);
-  ///   3. значение по умолчанию (12 ч).
+  /// Интервал обновления: переданное значение настроек уже фактическое
+  /// (панель или ручной выбор). Если его нет, используется интервал подписки,
+  /// а затем 12 ч.
   bool isStale({int? userHours}) {
     if (updatedAt == null) return true;
-    int hours;
-    if (userHours != null &&
-        userHours > 0 &&
-        userHours != Settings.defaultSubscriptionUpdateHours) {
-      hours = userHours;
-    } else if (updateIntervalHours > 0) {
-      hours = updateIntervalHours;
-    } else {
-      hours = Settings.defaultSubscriptionUpdateHours;
-    }
+    final hours = _resolveHours(userHours);
     return DateTime.now().difference(updatedAt!).inHours >= hours;
   }
 
   /// Эффективный интервал обновления для отображения в UI.
-  int effectiveUpdateHours(int userHours) {
-    if (userHours > 0 &&
-        userHours != Settings.defaultSubscriptionUpdateHours) {
-      return userHours;
-    }
+  int effectiveUpdateHours(int userHours) => _resolveHours(userHours);
+
+  int _resolveHours(int? userHours) {
+    if (userHours != null && userHours > 0) return userHours;
     if (updateIntervalHours > 0) return updateIntervalHours;
     return Settings.defaultSubscriptionUpdateHours;
   }

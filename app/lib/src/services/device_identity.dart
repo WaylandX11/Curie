@@ -68,15 +68,30 @@ class DeviceIdentity {
         hex.substring(20, 32),
       ].join('-');
 
+  // Это значение возвращает Android на эмуляторе после factory reset и на
+  // некоторых старых прошивках — оно не уникально и не годится как источник HWID.
+  static const _androidDummyId = '9774d56d682e549c';
+
+  /// Годится ли сырое значение платформы как источник HWID: пустые строки и
+  /// известный «пустой» ANDROID_ID отбрасываются, иначе все такие устройства
+  /// получили бы один и тот же HWID.
+  static bool isUsableSource(String? value) {
+    final source = value?.trim();
+    if (source == null || source.isEmpty) return false;
+    return source.toLowerCase() != _androidDummyId;
+  }
+
   /// ID телефона, если платформа его отдаёт. Null — тогда используем сохранённый
   /// или случайный ID (например, на неподдерживаемой платформе).
   static Future<String?> _deviceSource() async {
     try {
       if (Platform.isAndroid) {
-        return await _channel.invokeMethod<String>('androidId');
+        final id = await _channel.invokeMethod<String>('androidId');
+        return isUsableSource(id) ? id!.trim() : null;
       }
       if (Platform.isIOS) {
-        return (await DeviceInfoPlugin().iosInfo).identifierForVendor;
+        final id = (await DeviceInfoPlugin().iosInfo).identifierForVendor;
+        return isUsableSource(id) ? id!.trim() : null;
       }
     } on Object {
       // Разрешений не нужно, но на кастомных прошивках метод может отсутствовать.

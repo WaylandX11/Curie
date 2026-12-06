@@ -210,6 +210,21 @@ not a link
     expect(old.isStale(userHours: 24), isFalse);
   });
 
+  test('effective interval is the panel value unless the user changed it', () {
+    final panel = Subscription(
+      url: 'https://panel/sub',
+      title: 'Panel',
+      updateIntervalHours: 4,
+    );
+    expect(panel.effectiveUpdateHours(4), 4);
+    expect(panel.effectiveUpdateHours(5), 5);
+    expect(
+      const Subscription(url: 'https://panel/sub', title: 'Panel')
+          .effectiveUpdateHours(12),
+      12,
+    );
+  });
+
   test('subscription survives a storage round trip', () {
     final subscription = Subscription(
       url: 'https://panel/sub',

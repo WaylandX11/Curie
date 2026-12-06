@@ -161,7 +161,16 @@ class Ping {
     final remaining = <String, int>{};
     final bestPrimary = <String, PingResult>{};
     final bestFallback = <String, PingResult>{};
-    final runs = settings.pingProfile == PingProfile.double ? 2 : 1;
+    // Ядро 26.11.9 не понимает `warm`. Раньше keepAlive тихо превращался в
+    // обычный одиночный запрос; теперь это честные два независимых запроса
+    // (как Double), а не выдаётся за «чистый» ответ без handshake.
+    final runs = settings.pingProfile == PingProfile.single ? 1 : 2;
+    if (settings.pingProfile == PingProfile.keepAlive) {
+      AppLog.add(
+        'ping',
+        'keepAlive не поддерживается ядром: два независимых запроса',
+      );
+    }
 
     for (final profile in profiles) {
       try {
@@ -201,12 +210,13 @@ class Ping {
         Object? failure;
 
         try {
+          // Если ответ из отдельного процесса :ping потерян, без тайм-аута
+          // измерение навсегда остаётся «идущим» и последующие нажатия игнорируются.
           final response = await xray.invoke('pingBatch', {
             'configs': configs,
             'timeout': settings.pingTimeoutSeconds,
             'url': settings.pingUrl,
-            'warm': settings.pingProfile == PingProfile.keepAlive,
-          });
+          }).timeout(Duration(seconds: settings.pingTimeoutSeconds + 10));
           final data =
               (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
           items = (data['results'] as List?) ??

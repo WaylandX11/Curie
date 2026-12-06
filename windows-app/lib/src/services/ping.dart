@@ -201,12 +201,14 @@ class Ping {
         Object? failure;
 
         try {
+          // Тайм-аут сверх времени самого замера: потерянный ответ ядра не
+          // должен оставлять измерение вечно активным.
           final response = await xray.invoke('pingBatch', {
             'configs': configs,
             'timeout': settings.pingTimeoutSeconds,
             'url': settings.pingUrl,
             'warm': settings.pingProfile == PingProfile.keepAlive,
-          });
+          }).timeout(Duration(seconds: settings.pingTimeoutSeconds + 10));
           final data =
               (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
           items = (data['results'] as List?) ??

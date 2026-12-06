@@ -92,10 +92,11 @@ enum PingMode {
 
   static PingMode fromName(String? name) => switch (name) {
     'tcp' => PingMode.tcp,
-    // 'icmp' больше не поддерживается телефонами, 'http' означало замер
-    // через узел. Старые настройки мигрируют на рабочие режимы.
+    // 'icmp' больше не поддерживается телефонами. 'http' исторически значило
+    // замер через узел — явно выбранный старый режим сохраняем как proxy.
     'icmp' => PingMode.tcp,
-    _ => PingMode.proxy,
+    'http' => PingMode.proxy,
+    _ => PingMode.tcp,
   };
 
   String get wireName => name;
@@ -158,8 +159,9 @@ enum XrayLogLevel {
 
 class Settings {
   /// Резервный DNS на случай, когда подписка не прислала свои серверы.
-  /// Само значение по умолчанию теперь — DNS из подписки (`dnsUsePanel`).
-  static const defaultDns = '77.88.8.8';
+  /// По умолчанию нейтральный публичный адрес; 77.88.8.8 (Яндекс) используется
+  /// только если пользователь выбрал его явно.
+  static const defaultDns = '8.8.8.8';
 
   /// Значение по умолчанию в старых версиях — нужно только для миграции.
   static const legacyDefaultDns = '1.1.1.1';
@@ -205,7 +207,6 @@ class Settings {
     this.dnsRoute = DnsRoute.tunnel,
     this.bypassLan = true,
     this.geoAssetsAutoUpdate = true,
-    this.geoAssetsWifiOnly = true,
     this.geoAssetsRestartXray = true,
     this.geoAssetsUpdateHours = defaultGeoAssetsUpdateHours,
     this.geoipUrl = defaultGeoipUrl,
@@ -218,7 +219,7 @@ class Settings {
     this.autoUpdateSubscriptions = true,
     this.subscriptionUpdateHours = defaultSubscriptionUpdateHours,
     this.sendHwid = true,
-    this.pingMode = PingMode.proxy,
+    this.pingMode = PingMode.tcp,
     this.pingProfile = PingProfile.single,
     this.pingTimeoutSeconds = minPingTimeout,
     this.pingUrl = defaultPingUrl,
@@ -255,7 +256,6 @@ class Settings {
 
   /// Обновление geoip.dat/geosite.dat, нужных правилам geoip:/geosite:.
   final bool geoAssetsAutoUpdate;
-  final bool geoAssetsWifiOnly;
   final bool geoAssetsRestartXray;
   final int geoAssetsUpdateHours;
   final String geoipUrl;
@@ -344,7 +344,6 @@ class Settings {
     DnsRoute? dnsRoute,
     bool? bypassLan,
     bool? geoAssetsAutoUpdate,
-    bool? geoAssetsWifiOnly,
     bool? geoAssetsRestartXray,
     int? geoAssetsUpdateHours,
     String? geoipUrl,
@@ -384,7 +383,6 @@ class Settings {
     dnsRoute: dnsRoute ?? this.dnsRoute,
     bypassLan: bypassLan ?? this.bypassLan,
     geoAssetsAutoUpdate: geoAssetsAutoUpdate ?? this.geoAssetsAutoUpdate,
-    geoAssetsWifiOnly: geoAssetsWifiOnly ?? this.geoAssetsWifiOnly,
     geoAssetsRestartXray: geoAssetsRestartXray ?? this.geoAssetsRestartXray,
     geoAssetsUpdateHours: geoAssetsUpdateHours ?? this.geoAssetsUpdateHours,
     geoipUrl: geoipUrl ?? this.geoipUrl,
@@ -430,7 +428,6 @@ class Settings {
     'dnsRoute': dnsRoute.wireName,
     'bypassLan': bypassLan,
     'geoAssetsAutoUpdate': geoAssetsAutoUpdate,
-    'geoAssetsWifiOnly': geoAssetsWifiOnly,
     'geoAssetsRestartXray': geoAssetsRestartXray,
     'geoAssetsUpdateHours': geoAssetsUpdateHours,
     'geoipUrl': geoipUrl,
@@ -500,6 +497,7 @@ class Settings {
         savedDns == null ||
         savedDns.isEmpty ||
         legacyDefault ||
+        savedDns == '77.88.8.8' ||
         savedDns == defaultDns;
     return Settings(
       tunnelMode: TunnelMode.fromName(json['tunnelMode'] as String?),
@@ -522,9 +520,6 @@ class Settings {
       geoAssetsAutoUpdate: upgradeDefaults
           ? true
           : ((json['geoAssetsAutoUpdate'] as bool?) ?? true),
-      geoAssetsWifiOnly: upgradeDefaults
-          ? true
-          : ((json['geoAssetsWifiOnly'] as bool?) ?? true),
       geoAssetsRestartXray: upgradeDefaults
           ? true
           : ((json['geoAssetsRestartXray'] as bool?) ?? true),

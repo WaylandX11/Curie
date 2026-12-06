@@ -43,6 +43,28 @@ void main() {
       expect(DeviceIdentity.normalize('подпись-устройства'), isNull);
     });
 
+    test('the known empty ANDROID_ID is not used as a device source', () {
+      // На factory-reset эмуляторе Android отдаёт это значение всем устройствам.
+      expect(DeviceIdentity.isUsableSource('9774d56d682e549c'), isFalse);
+      expect(DeviceIdentity.isUsableSource(' 9774D56D682E549C '), isFalse);
+      expect(DeviceIdentity.isUsableSource(''), isFalse);
+      expect(DeviceIdentity.isUsableSource('   '), isFalse);
+      expect(DeviceIdentity.isUsableSource(null), isFalse);
+      expect(DeviceIdentity.isUsableSource('a1b2c3d4e5f60718'), isTrue);
+    });
+
+    test('the same device source always produces the same HWID', () async {
+      // Это и есть требование «после переустановки HWID не меняется»:
+      // источник — ANDROID_ID, он живёт после удаления приложения.
+      const androidId = 'a1b2c3d4e5f60718';
+      final ids = <String>{};
+      for (var i = 0; i < 5; i++) {
+        ids.add(await DeviceIdentity.derive(androidId));
+      }
+      expect(ids, hasLength(1));
+      expect(DeviceIdentity.isValid(ids.single), isTrue);
+    });
+
     test('sending HWID is on by default and once migrated', () {
       expect(const Settings().sendHwid, isTrue);
       expect(Settings.fromJson(const Settings().toJson()).sendHwid, isTrue);

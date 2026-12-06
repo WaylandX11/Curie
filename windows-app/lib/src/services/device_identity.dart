@@ -67,8 +67,13 @@ class DeviceIdentity {
       WindowsRegistry.cryptography,
       'MachineGuid',
     );
-    final value = guid?.trim();
-    return (value == null || value.isEmpty) ? null : value;
+    return isUsableSource(guid) ? guid!.trim() : null;
+  }
+
+  /// Годится ли сырое значение платформы как источник HWID: пустые строки отбрасываются.
+  static bool isUsableSource(String? value) {
+    final source = value?.trim();
+    return source != null && source.isNotEmpty;
   }
 
   /// Стабильный ID: каждый раз сверяем его с машиной и обновляем кэш, если

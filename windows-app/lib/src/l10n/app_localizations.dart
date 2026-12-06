@@ -271,7 +271,6 @@ class AppLocalizations {
     'geoAssetsReady': 'Geo files are ready',
     'geoAssetsLater': 'Later',
     'geoAssetsAutoUpdate': 'Update geo files automatically',
-    'geoAssetsWifiOnly': 'Over Wi-Fi only',
     'geoAssetsRestart': 'Restart Xray after update',
     'geoAssetsInterval': 'Geo files update interval, hours',
     'geoAssetsGeoipUrl': 'geoip.dat URL',
@@ -286,7 +285,6 @@ class AppLocalizations {
     'geoAssetsFailed': 'Could not update {file}: {error}',
     'geoAssetsInvalid': 'The file is empty or has the wrong format',
     'geoAssetsBadUrl': 'Enter an http(s) URL',
-    'geoAssetsSkipMobile': 'Waiting for Wi-Fi',
     'geoAssetsDefaultHint': 'Default: {url}',
     'genericError': 'Something went wrong: {error}',
   };
@@ -526,7 +524,6 @@ class AppLocalizations {
     'geoAssetsReady': 'Geo-файлы готовы',
     'geoAssetsLater': 'Позже',
     'geoAssetsAutoUpdate': 'Обновлять geo-файлы автоматически',
-    'geoAssetsWifiOnly': 'Только по Wi-Fi',
     'geoAssetsRestart': 'Перезапускать Xray после обновления',
     'geoAssetsInterval': 'Интервал обновления geo-файлов, часы',
     'geoAssetsGeoipUrl': 'URL geoip.dat',
@@ -541,7 +538,6 @@ class AppLocalizations {
     'geoAssetsFailed': 'Не удалось обновить {file}: {error}',
     'geoAssetsInvalid': 'Файл пуст или имеет неверный формат',
     'geoAssetsBadUrl': 'Введите адрес http(s)',
-    'geoAssetsSkipMobile': 'Ждём Wi-Fi',
     'geoAssetsDefaultHint': 'По умолчанию: {url}',
     'genericError': 'Что-то пошло не так: {error}',
   };
