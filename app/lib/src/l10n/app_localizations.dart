@@ -268,10 +268,10 @@ class AppLocalizations {
     'licenseLegalese':
         'Curie code: Curie Source-Available License 1.0. Third-party '
         'components are listed in THIRD_PARTY_NOTICES.md.',
-    'checkUpdates': 'Check for Xray core updates',
+    'checkUpdates': 'Check for app updates',
     'updateAvailable': 'Update available',
-    'updateNone': 'Xray core is up to date',
-    'updateError': 'Could not check for Xray core updates',
+    'updateNone': 'You are on the latest version',
+    'updateError': 'Could not check for updates',
     'updateFound': 'Version {version} is available',
     'updateCurrent': 'Current version: {version}',
     'updateDownload': 'Download APK',
@@ -620,10 +620,10 @@ class AppLocalizations {
     'licenseLegalese':
         'Код Curie — Curie Source-Available License 1.0. Сторонние '
         'компоненты перечислены в THIRD_PARTY_NOTICES.md.',
-    'checkUpdates': 'Проверить обновления ядра Xray',
+    'checkUpdates': 'Проверить обновления',
     'updateAvailable': 'Доступно обновление',
-    'updateNone': 'Ядро Xray актуально',
-    'updateError': 'Не удалось проверить обновления ядра Xray',
+    'updateNone': 'Установлена последняя версия',
+    'updateError': 'Не удалось проверить обновления',
     'updateFound': 'Доступна версия {version}',
     'updateCurrent': 'Текущая версия: {version}',
     'updateDownload': 'Скачать APK',

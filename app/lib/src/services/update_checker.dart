@@ -1,3 +1,4 @@
+import '../generated/build_info.dart';
 import '../generated/core_info.dart';
 import 'app_log.dart';
 import 'store.dart';
@@ -9,14 +10,18 @@ enum UpdateCheckResult { skipped, upToDate, available, error }
 
 /// Раз в сутки проверяет GitHub в фоне.
 ///
-/// Пользователю показываем только смену ядра Xray — один диалог на версию.
-/// Новые версии самого приложения не баннерим: они не должны мешать запуску.
+/// Фоновая проверка сообщает только о смене ядра Xray — баннеры новых версий
+/// приложения не должны мешать запуску. Версию самого приложения проверяем
+/// по явному запросу (`includeApp`), когда пользователь открыл «О приложении»:
+/// иначе новая сборка Curie оставалась бы незамеченной, если ядро в ней то же.
 class UpdateChecker {
   static const Duration _daily = Duration(hours: 24);
 
   static Future<UpdateCheckResult> check({
     bool force = false,
     bool showCoreDialog = false,
+    bool includeApp = false,
+    Future<GithubRelease?> Function({int proxyPort})? fetch,
   }) async {
     final settings = Store.instance.state.value.settings;
     final now = DateTime.now();
@@ -26,13 +31,14 @@ class UpdateChecker {
     }
 
     try {
-      final release = await GithubUpdate.fetchLatest(
+      final release = await (fetch ?? GithubUpdate.fetchLatest)(
         proxyPort: Vpn.tunnelProxyPort,
       );
       if (release == null || release.version.isEmpty) {
         return UpdateCheckResult.error;
       }
 
+      final appUpdated = GithubUpdate.isNewer(release.version, buildStamp);
       final coreUpdated =
           release.coreVersion != null &&
           GithubUpdate.isNewerCore(release.coreVersion!, libXrayVersion);
@@ -51,23 +57,39 @@ class UpdateChecker {
         ),
       );
 
-      if (!coreUpdated) {
+      // Фоновую проверку версия приложения не интересует: о ней сообщаем
+      // только тогда, когда пользователь сам попросил проверить обновления.
+      final appNotice = includeApp && appUpdated;
+      if (!coreUpdated && !appNotice) {
         UpdateNotifier.clear();
         AppLog.add(
           'update',
-          'ядро актуально: $libXrayVersion '
-              '(последний релиз ${release.version})',
+          'обновлений нет: приложение $buildStamp, '
+              'ядро $libXrayVersion (релиз ${release.version})',
         );
         return UpdateCheckResult.upToDate;
       }
 
-      AppLog.add(
-        'update',
-        'доступно обновление Xray ${release.coreVersion} '
-            '(релиз ${release.version})',
-      );
+      if (appNotice) {
+        AppLog.add(
+          'update',
+          'доступна версия приложения ${release.version} '
+              '(установлена $buildStamp)',
+        );
+      }
+      if (coreUpdated) {
+        AppLog.add(
+          'update',
+          'доступно обновление Xray ${release.coreVersion} '
+              '(релиз ${release.version})',
+        );
+      }
       UpdateNotifier.publish(
-        UpdateNotice(release, coreUpdated: true),
+        UpdateNotice(
+          release,
+          coreUpdated: coreUpdated,
+          appUpdated: appNotice,
+        ),
         showCoreDialog: showCoreDialog && firstCoreNotice,
       );
       return UpdateCheckResult.available;

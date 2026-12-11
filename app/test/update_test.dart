@@ -1,6 +1,34 @@
+import 'package:curie/src/generated/build_info.dart';
+import 'package:curie/src/generated/core_info.dart';
+import 'package:curie/src/models/app_state.dart';
+import 'package:curie/src/services/store.dart';
 import 'package:curie/src/services/update.dart';
+import 'package:curie/src/services/update_checker.dart';
 import 'package:curie/src/services/update_notifier.dart';
+import 'package:curie/src/services/vault.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// Хранилище в памяти: настройки доходят до «диска» без Keystore.
+class _MemoryVault extends Vault {
+  @override
+  Future<Map<String, dynamic>> read() async => const {};
+
+  @override
+  Future<void> write(Map<String, dynamic> data) async {}
+}
+
+GithubRelease _releaseAt(String version, {String? core}) => GithubRelease(
+  version: version,
+  tag: 'v$version-alpha',
+  htmlUrl: 'page',
+  notes: '',
+  downloadUrl: 'apk',
+  coreVersion: core,
+);
+
+Future<GithubRelease?> Function({int proxyPort}) _serves(
+  GithubRelease release,
+) => ({int proxyPort = 0}) async => release;
 
 const _release = GithubRelease(
   version: '26.12.06.1458',
@@ -12,6 +40,12 @@ const _release = GithubRelease(
 );
 
 void main() {
+  setUp(() {
+    Store.instance = Store(vault: _MemoryVault());
+    Store.instance.state.value = const AppState();
+    UpdateNotifier.clear();
+  });
+
   test('an app-only release is not shown anywhere', () {
     UpdateNotifier.clear();
     UpdateNotifier.publish(const UpdateNotice(_release), showCoreDialog: true);
@@ -103,5 +137,74 @@ void main() {
     expect(GithubUpdate.isNewerCore('27.1.0', '26.11.9'), isTrue);
     expect(GithubUpdate.isNewerCore('v26.11.9', '26.11.9'), isFalse);
     expect(GithubUpdate.isNewerCore('26.11.8', '26.11.9'), isFalse);
+  });
+
+  test('an app update is published for a manual check', () {
+    UpdateNotifier.publish(
+      const UpdateNotice(_release, appUpdated: true),
+      showCoreDialog: true,
+    );
+
+    expect(UpdateNotifier.available.value?.appUpdated, isTrue);
+    expect(
+      UpdateNotifier.coreDialog.value,
+      isNull,
+      reason: 'без нового ядра фоновый диалог не открывается',
+    );
+  });
+
+  test('manual check reports an app update while the core is current', () async {
+    final result = await UpdateChecker.check(
+      force: true,
+      includeApp: true,
+      fetch: _serves(_releaseAt('99.99.99.9999', core: libXrayVersion)),
+    );
+
+    expect(result, UpdateCheckResult.available);
+    expect(UpdateNotifier.available.value?.release.version, '99.99.99.9999');
+    expect(UpdateNotifier.available.value?.appUpdated, isTrue);
+    expect(
+      UpdateNotifier.available.value?.coreUpdated,
+      isFalse,
+      reason: 'ядро в релизе то же, что установлено',
+    );
+    expect(
+      Store.instance.state.value.settings.lastUpdateCheckAt,
+      isNotNull,
+      reason: 'время проверки сохраняется, чтобы фон не повторял её сразу',
+    );
+  });
+
+  test('the daily background check stays quiet about an app-only release', () async {
+    final result = await UpdateChecker.check(
+      force: true,
+      fetch: _serves(_releaseAt('99.99.99.9999', core: libXrayVersion)),
+    );
+
+    expect(result, UpdateCheckResult.upToDate);
+    expect(UpdateNotifier.available.value, isNull);
+  });
+
+  test('a release with the same version and core shows nothing', () async {
+    final result = await UpdateChecker.check(
+      force: true,
+      includeApp: true,
+      fetch: _serves(_releaseAt(buildStamp, core: libXrayVersion)),
+    );
+
+    expect(result, UpdateCheckResult.upToDate);
+    expect(UpdateNotifier.available.value, isNull);
+  });
+
+  test('a new core still opens the background dialog', () async {
+    final result = await UpdateChecker.check(
+      force: true,
+      showCoreDialog: true,
+      fetch: _serves(_releaseAt('99.99.99.9999', core: '99.1.1')),
+    );
+
+    expect(result, UpdateCheckResult.available);
+    expect(UpdateNotifier.available.value?.coreUpdated, isTrue);
+    expect(UpdateNotifier.coreDialog.value, isNotNull);
   });
 }

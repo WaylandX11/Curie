@@ -13,6 +13,7 @@ Future<void> showUpdateDialog(
   BuildContext context,
   GithubRelease release, {
   bool coreUpdated = false,
+  bool appUpdated = false,
 }) async {
   final l10n = AppLocalizations.of(context);
 
@@ -30,7 +31,9 @@ Future<void> showUpdateDialog(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(
-        coreUpdated ? l10n.tr('updateCoreTitle') : l10n.tr('updateAvailable'),
+        coreUpdated && !appUpdated
+            ? l10n.tr('updateCoreTitle')
+            : l10n.tr('updateAvailable'),
       ),
       content: SingleChildScrollView(
         child: Column(

@@ -1722,6 +1722,8 @@ class _AboutTilesState extends State<_AboutTiles> {
         // Диалог показывает этот экран сам; отметка «уже показывали» в
         // UpdateChecker всё равно ставится, чтобы фон его не повторил.
         showCoreDialog: false,
+        // Явная проверка смотрит и версию приложения, а не только ядро.
+        includeApp: true,
       );
       if (!mounted) return;
       if (result == UpdateCheckResult.available) {
@@ -1731,6 +1733,7 @@ class _AboutTilesState extends State<_AboutTiles> {
             context,
             notice.release,
             coreUpdated: notice.coreUpdated,
+            appUpdated: notice.appUpdated,
           );
         }
         return;
