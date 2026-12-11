@@ -1,7 +1,7 @@
 name: curie
 description: "Curie — Xray client for Android (iOS planned)."
 publish_to: 'none'
-version: 26.12.06+3645385
+version: 26.12.11+3652801
 
 environment:
   sdk: ^3.14.0

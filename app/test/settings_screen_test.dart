@@ -1,6 +1,7 @@
 import 'package:curie/src/l10n/app_localizations.dart';
 import 'package:curie/src/models/app_state.dart';
 import 'package:curie/src/screens/settings_screen.dart';
+import 'package:curie/src/services/direct_domains.dart';
 import 'package:curie/src/services/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -101,6 +102,27 @@ void main() {
     expect(
       find.text('ID will be created on the first subscription update'),
       findsNothing,
+    );
+  });
+
+  testWidgets('the Russian services preset lives with the domain rules', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Routing'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Russian services directly'),
+      300,
+    );
+    expect(find.text('Russian services directly'), findsOneWidget);
+    expect(
+      find.textContaining('of ${DirectDomains.preset.length} rules added'),
+      findsOneWidget,
+      reason: 'видно, сколько правил пресета уже добавлено',
     );
   });
 

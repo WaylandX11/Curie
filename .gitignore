@@ -42,3 +42,4 @@ tools/
 # Local test builds (release assets are produced by CI)
 *.apk
 *.sha256
+dist/

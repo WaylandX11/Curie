@@ -42,9 +42,9 @@ int? _generatedSocksPort;
 
 int defaultSocksPort() => _generatedSocksPort ??= _randomSocksPort();
 
-String _randomSocksPassword() => base64Url.encode(
-  List<int>.generate(18, (_) => _socksRandom.nextInt(256)),
-).replaceAll('=', '');
+String _randomSocksPassword() => base64Url
+    .encode(List<int>.generate(18, (_) => _socksRandom.nextInt(256)))
+    .replaceAll('=', '');
 
 String? _generatedSocksPassword;
 
@@ -57,11 +57,26 @@ const String defaultSocksUsername = 'curie';
 enum SubscriptionsLayout {
   /// Листание: одна подписка на экран, переключение свайпом (как фото).
   pager,
+
   /// Все подписки друг за другом на одном экране.
   list;
 
   static SubscriptionsLayout fromName(String? name) =>
       name == 'list' ? SubscriptionsLayout.list : SubscriptionsLayout.pager;
+
+  String get wireName => name;
+}
+
+/// Как выглядит главный экран.
+enum HomeLayout {
+  /// Одна кнопка и карточка текущего сервера: минимум деталей.
+  compact,
+
+  /// Серверы развёрнуты списком прямо на главном экране.
+  expanded;
+
+  static HomeLayout fromName(String? name) =>
+      name == 'expanded' ? HomeLayout.expanded : HomeLayout.compact;
 
   String get wireName => name;
 }
@@ -90,6 +105,70 @@ enum RoutingMode {
     RoutingMode.onlySelected => 'only',
     RoutingMode.bypassSelected => 'bypass',
   };
+}
+
+/// Пользовательская группа приложений для маршрутизации.
+class AppGroup {
+  const AppGroup({
+    required this.id,
+    required this.name,
+    this.packages = const [],
+  });
+
+  final String id;
+  final String name;
+  final List<String> packages;
+
+  AppGroup copyWith({String? id, String? name, List<String>? packages}) =>
+      AppGroup(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        packages: packages ?? this.packages,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'packages': packages,
+  };
+
+  factory AppGroup.fromJson(Map<String, dynamic> json) => AppGroup(
+    id:
+        (json['id'] as String?) ??
+        DateTime.now().millisecondsSinceEpoch.toString(),
+    name: (json['name'] as String?) ?? '',
+    packages: ((json['packages'] as List?) ?? const []).cast<String>(),
+  );
+}
+
+/// Сохранённый профиль DNS (имя + адрес).
+class DnsProfile {
+  const DnsProfile({
+    required this.id,
+    required this.name,
+    required this.address,
+  });
+
+  final String id;
+  final String name;
+  final String address;
+
+  DnsProfile copyWith({String? id, String? name, String? address}) =>
+      DnsProfile(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        address: address ?? this.address,
+      );
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'address': address};
+
+  factory DnsProfile.fromJson(Map<String, dynamic> json) => DnsProfile(
+    id:
+        (json['id'] as String?) ??
+        DateTime.now().millisecondsSinceEpoch.toString(),
+    name: (json['name'] as String?) ?? '',
+    address: (json['address'] as String?) ?? Settings.defaultDns,
+  );
 }
 
 /// Как мерить задержку до узла.
@@ -213,12 +292,21 @@ class Settings {
     this.tunnelMode = TunnelMode.tun,
     this.useRustCore = false,
     this.subscriptionsLayout = SubscriptionsLayout.list,
+    this.homeLayout = HomeLayout.compact,
     this.routingMode = RoutingMode.all,
     this.allowedApps = const [],
     this.bypassedApps = const [],
+    this.appGroups = const [],
     this.dns = defaultDns,
     this.dnsUsePanel = true,
+    this.dnsProfiles = const [],
+    this.activeDnsProfileId,
     this.dnsRoute = DnsRoute.tunnel,
+    this.directDomains = const [],
+    this.proxyDomains = const [],
+    this.directDomainsPromptShown = false,
+    this.geoDirectRules = const [],
+    this.geoProxyRules = const [],
     this.bypassLan = true,
     this.geoAssetsAutoUpdate = true,
     this.geoAssetsRestartXray = true,
@@ -263,16 +351,41 @@ class Settings {
   /// Как показывать несколько подписок на главном экране.
   final SubscriptionsLayout subscriptionsLayout;
 
+  /// Компактный главный экран или развёрнутый список серверов.
+  final HomeLayout homeLayout;
+
   final RoutingMode routingMode;
   final List<String> allowedApps;
   final List<String> bypassedApps;
+
+  /// Пользовательские группы приложений: удобный способ выбрать сразу
+  /// несколько пакетов, не переключая их по одному.
+  final List<AppGroup> appGroups;
+
   final String dns;
 
   /// true — брать серверы из JSON подписки. Это значение по умолчанию:
   /// адрес из панели учитывает её белые списки и настройки провайдера.
   final bool dnsUsePanel;
+
+  /// Сохранённые адреса DNS с понятными именами.
+  final List<DnsProfile> dnsProfiles;
+  final String? activeDnsProfileId;
+
   final DnsRoute dnsRoute;
   final bool bypassLan;
+
+  /// Ручные правила по доменам: прямые и через прокси. Пустые списки ничего
+  /// не добавляют в конфиг.
+  final List<String> directDomains;
+  final List<String> proxyDomains;
+
+  /// Предложение пресета «российские сервисы напрямую» уже показано.
+  final bool directDomainsPromptShown;
+
+  /// Ручные geo-правила (`geoip:`/`geosite:`), требуют DAT-файлы.
+  final List<String> geoDirectRules;
+  final List<String> geoProxyRules;
 
   /// Обновление geoip.dat/geosite.dat, нужных правилам geoip:/geosite:.
   final bool geoAssetsAutoUpdate;
@@ -350,10 +463,16 @@ class Settings {
   List<String> get selectedApps =>
       routingMode == RoutingMode.onlySelected ? allowedApps : bypassedApps;
 
+  DnsProfile? get activeDnsProfile {
+    for (final profile in dnsProfiles) {
+      if (profile.id == activeDnsProfileId) return profile;
+    }
+    return null;
+  }
+
   int get effectiveSocksPort => socksPort ?? defaultSocksPort();
 
-  String get effectiveSocksPassword =>
-      socksPassword ?? defaultSocksPassword();
+  String get effectiveSocksPassword => socksPassword ?? defaultSocksPassword();
 
   /// Materialize one-time generated credentials so they are persisted in the
   /// encrypted state instead of changing between launches.
@@ -369,13 +488,23 @@ class Settings {
     TunnelMode? tunnelMode,
     bool? useRustCore,
     SubscriptionsLayout? subscriptionsLayout,
+    HomeLayout? homeLayout,
     RoutingMode? routingMode,
     List<String>? allowedApps,
     List<String>? bypassedApps,
+    List<AppGroup>? appGroups,
     String? dns,
     bool? dnsUsePanel,
+    List<DnsProfile>? dnsProfiles,
+    String? activeDnsProfileId,
+    bool clearActiveDnsProfile = false,
     DnsRoute? dnsRoute,
     bool? bypassLan,
+    List<String>? directDomains,
+    List<String>? proxyDomains,
+    bool? directDomainsPromptShown,
+    List<String>? geoDirectRules,
+    List<String>? geoProxyRules,
     bool? geoAssetsAutoUpdate,
     bool? geoAssetsRestartXray,
     int? geoAssetsUpdateHours,
@@ -412,13 +541,25 @@ class Settings {
     tunnelMode: tunnelMode ?? this.tunnelMode,
     useRustCore: useRustCore ?? this.useRustCore,
     subscriptionsLayout: subscriptionsLayout ?? this.subscriptionsLayout,
+    homeLayout: homeLayout ?? this.homeLayout,
     routingMode: routingMode ?? this.routingMode,
     allowedApps: allowedApps ?? this.allowedApps,
     bypassedApps: bypassedApps ?? this.bypassedApps,
+    appGroups: appGroups ?? this.appGroups,
     dns: dns ?? this.dns,
     dnsUsePanel: dnsUsePanel ?? this.dnsUsePanel,
+    dnsProfiles: dnsProfiles ?? this.dnsProfiles,
+    activeDnsProfileId: clearActiveDnsProfile
+        ? null
+        : (activeDnsProfileId ?? this.activeDnsProfileId),
     dnsRoute: dnsRoute ?? this.dnsRoute,
     bypassLan: bypassLan ?? this.bypassLan,
+    directDomains: directDomains ?? this.directDomains,
+    proxyDomains: proxyDomains ?? this.proxyDomains,
+    directDomainsPromptShown:
+        directDomainsPromptShown ?? this.directDomainsPromptShown,
+    geoDirectRules: geoDirectRules ?? this.geoDirectRules,
+    geoProxyRules: geoProxyRules ?? this.geoProxyRules,
     geoAssetsAutoUpdate: geoAssetsAutoUpdate ?? this.geoAssetsAutoUpdate,
     geoAssetsRestartXray: geoAssetsRestartXray ?? this.geoAssetsRestartXray,
     geoAssetsUpdateHours: geoAssetsUpdateHours ?? this.geoAssetsUpdateHours,
@@ -438,8 +579,7 @@ class Settings {
     autoConnectOnLaunch: autoConnectOnLaunch ?? this.autoConnectOnLaunch,
     refreshSubscriptionsOnLaunch:
         refreshSubscriptionsOnLaunch ?? this.refreshSubscriptionsOnLaunch,
-    directAppsPromptShown:
-        directAppsPromptShown ?? this.directAppsPromptShown,
+    directAppsPromptShown: directAppsPromptShown ?? this.directAppsPromptShown,
     sendHwid: sendHwid ?? this.sendHwid,
     pingMode: pingMode ?? this.pingMode,
     pingProfile: pingProfile ?? this.pingProfile,
@@ -463,13 +603,22 @@ class Settings {
     'tunnelMode': tunnelMode.wireName,
     'useRustCore': useRustCore,
     'subscriptionsLayout': subscriptionsLayout.wireName,
+    'homeLayout': homeLayout.wireName,
     'routingMode': routingMode.name,
     'allowedApps': allowedApps,
     'bypassedApps': bypassedApps,
+    'appGroups': appGroups.map((group) => group.toJson()).toList(),
     'dns': dns,
     'dnsUsePanel': dnsUsePanel,
+    'dnsProfiles': dnsProfiles.map((profile) => profile.toJson()).toList(),
+    if (activeDnsProfileId != null) 'activeDnsProfileId': activeDnsProfileId,
     'dnsRoute': dnsRoute.wireName,
     'bypassLan': bypassLan,
+    'directDomains': directDomains,
+    'proxyDomains': proxyDomains,
+    'directDomainsPromptShown': directDomainsPromptShown,
+    'geoDirectRules': geoDirectRules,
+    'geoProxyRules': geoProxyRules,
     'geoAssetsAutoUpdate': geoAssetsAutoUpdate,
     'geoAssetsRestartXray': geoAssetsRestartXray,
     'geoAssetsUpdateHours': geoAssetsUpdateHours,
@@ -551,10 +700,16 @@ class Settings {
       subscriptionsLayout: SubscriptionsLayout.fromName(
         json['subscriptionsLayout'] as String?,
       ),
+      homeLayout: HomeLayout.fromName(json['homeLayout'] as String?),
       routingMode: RoutingMode.fromName(json['routingMode'] as String?),
       allowedApps: ((json['allowedApps'] as List?) ?? const []).cast<String>(),
       bypassedApps: ((json['bypassedApps'] as List?) ?? const [])
           .cast<String>(),
+      appGroups: ((json['appGroups'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => AppGroup.fromJson(e.cast<String, dynamic>()))
+          .where((group) => group.name.trim().isNotEmpty)
+          .toList(),
       // Старое значение по умолчанию мигрирует на резервный адрес.
       dns: (savedDns == null || savedDns.isEmpty || legacyDefault)
           ? defaultDns
@@ -564,8 +719,20 @@ class Settings {
       dnsUsePanel: (upgradeDefaults && oldDefaultDns)
           ? true
           : (json['dnsUsePanel'] as bool? ?? true),
+      dnsProfiles: ((json['dnsProfiles'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => DnsProfile.fromJson(e.cast<String, dynamic>()))
+          .where((profile) => profile.name.trim().isNotEmpty)
+          .toList(),
+      activeDnsProfileId: json['activeDnsProfileId'] as String?,
       dnsRoute: DnsRoute.fromName(json['dnsRoute'] as String?),
       bypassLan: (json['bypassLan'] as bool?) ?? true,
+      directDomains: _stringList(json['directDomains']),
+      proxyDomains: _stringList(json['proxyDomains']),
+      directDomainsPromptShown:
+          (json['directDomainsPromptShown'] as bool?) ?? false,
+      geoDirectRules: _stringList(json['geoDirectRules']),
+      geoProxyRules: _stringList(json['geoProxyRules']),
       geoAssetsAutoUpdate: upgradeDefaults
           ? true
           : ((json['geoAssetsAutoUpdate'] as bool?) ?? true),
@@ -593,8 +760,7 @@ class Settings {
       autoConnectOnLaunch: (json['autoConnectOnLaunch'] as bool?) ?? false,
       refreshSubscriptionsOnLaunch:
           (json['refreshSubscriptionsOnLaunch'] as bool?) ?? true,
-      directAppsPromptShown:
-          (json['directAppsPromptShown'] as bool?) ?? false,
+      directAppsPromptShown: (json['directAppsPromptShown'] as bool?) ?? false,
       subscriptionUpdateHours: hours < minSubscriptionUpdateHours
           ? minSubscriptionUpdateHours
           : (hours > maxSubscriptionUpdateHours
@@ -616,12 +782,10 @@ class Settings {
           ? defaultPingUrl
           : savedPingUrl.trim(),
       mtu: (json['mtu'] as num?)?.toInt() ?? 1500,
-      socksPort:
-          savedPort == null || savedPort < 1024 || savedPort > 65535
-              ? defaultSocksPort()
-              : savedPort,
-      socksUsername:
-          (json['socksUsername'] as String?) ?? defaultSocksUsername,
+      socksPort: savedPort == null || savedPort < 1024 || savedPort > 65535
+          ? defaultSocksPort()
+          : savedPort,
+      socksUsername: (json['socksUsername'] as String?) ?? defaultSocksUsername,
       socksPassword: savedPassword ?? defaultSocksPassword(),
       socksAuth: (json['socksAuth'] as bool?) ?? true,
       xrayLogEnabled: (json['xrayLogEnabled'] as bool?) ?? true,
@@ -641,3 +805,12 @@ class Settings {
     );
   }
 }
+
+/// Список строк из хранилища: пустые и нестроковые значения отбрасываем.
+List<String> _stringList(Object? value) => value is List
+    ? value
+          .whereType<String>()
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toList()
+    : const [];

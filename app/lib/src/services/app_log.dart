@@ -124,6 +124,15 @@ class AppLog {
 
   static String dump() => entries.value.map((e) => e.format()).join('\n');
 
+  /// Ссылка подписки содержит токен доступа. В журнал попадает только хост:
+  /// журнал копируют и пересылают при разборе проблем.
+  static String redactUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.host.isEmpty) return '<ссылка скрыта>';
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    return '${uri.scheme}://${uri.host}$port/…';
+  }
+
   static void clear() {
     entries.value = const [];
     _queuePersist();

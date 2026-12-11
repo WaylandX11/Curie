@@ -10,9 +10,17 @@ import '../services/store.dart';
 
 /// Выбор приложений для раздельного туннелирования.
 class AppPickerScreen extends StatefulWidget {
-  const AppPickerScreen({super.key, required this.mode});
+  const AppPickerScreen({super.key, this.mode, this.initial, this.title});
 
-  final RoutingMode mode;
+  /// Режим маршрутизации, в который сохраняется выбор. `null` — экран работает
+  /// как обычный выбор: результат возвращается через `Navigator.pop`.
+  final RoutingMode? mode;
+
+  /// Начальный выбор для режима без сохранения (редактирование группы).
+  final Set<String>? initial;
+
+  /// Заголовок экрана: для группы показываем её имя.
+  final String? title;
 
   @override
   State<AppPickerScreen> createState() => _AppPickerScreenState();
@@ -30,7 +38,7 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
   void initState() {
     super.initState();
     final settings = Store.instance.state.value.settings;
-    _selected = {...settings.selectedApps};
+    _selected = {...(widget.initial ?? settings.selectedApps)};
     _load();
   }
 
@@ -62,14 +70,22 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
   }
 
   Future<void> _save(Set<String> packages) async {
+    final mode = widget.mode;
+    if (mode == null) return;
     await Store.instance.update((state) {
       final settings = state.settings;
       return state.copyWith(
-        settings: widget.mode == RoutingMode.onlySelected
+        settings: mode == RoutingMode.onlySelected
             ? settings.copyWith(allowedApps: packages.toList()..sort())
             : settings.copyWith(bypassedApps: packages.toList()..sort()),
       );
     });
+  }
+
+  Future<void> _applyGroup(AppGroup group) async {
+    final next = {..._selected, ...group.packages};
+    setState(() => _selected = next);
+    await _save(next);
   }
 
   Future<void> _toggle(String package, bool value) async {
@@ -101,10 +117,11 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final visible = _visible;
+    final groups = Store.instance.state.value.settings.appGroups;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.tr('chooseApps')),
+        title: Text(widget.title ?? l10n.tr('chooseApps')),
         actions: [
           IconButton(
             tooltip: l10n.tr('selectAll'),
@@ -116,6 +133,12 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
             icon: const Icon(Icons.deselect),
             onPressed: _loading ? null : () => _setAll(false),
           ),
+          if (widget.mode == null)
+            IconButton(
+              tooltip: l10n.tr('save'),
+              icon: const Icon(Icons.check),
+              onPressed: () => Navigator.of(context).pop(_selected),
+            ),
         ],
       ),
       body: SafeArea(
@@ -128,7 +151,9 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
                   hintText: l10n.tr('appsSearch'),
                   prefixIcon: const Icon(Icons.search),
                   isDense: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
                 onChanged: (value) => setState(() => _query = value.trim()),
               ),
@@ -138,14 +163,42 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
               value: _showSystem,
               onChanged: (value) => setState(() => _showSystem = value),
             ),
+            if (groups.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.tr('appGroupApplyHint'),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final group in groups)
+                          ActionChip(
+                            label: Text(group.name),
+                            onPressed: () => _applyGroup(group),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   l10n.fmt('appsSelected', {'count': _selected.length}),
-                  style: theme.textTheme.labelMedium
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
@@ -169,7 +222,9 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
                     return Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
-                        child: Text(l10n.fmt('genericError', {'error': _error!})),
+                        child: Text(
+                          l10n.fmt('genericError', {'error': _error!}),
+                        ),
                       ),
                     );
                   }
@@ -183,8 +238,13 @@ class _AppPickerScreenState extends State<AppPickerScreen> {
                       final app = visible[index];
                       return CheckboxListTile(
                         value: _selected.contains(app.packageName),
-                        onChanged: (value) => _toggle(app.packageName, value ?? false),
-                        title: Text(app.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        onChanged: (value) =>
+                            _toggle(app.packageName, value ?? false),
+                        title: Text(
+                          app.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         subtitle: Text(
                           app.packageName,
                           maxLines: 1,

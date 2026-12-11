@@ -178,10 +178,7 @@ String buildXrayConfig({
         'port': settings.effectiveSocksPort,
         'settings': <String, dynamic>{
           'udp': true,
-          if (settings.socksAuth)
-            'auth': 'password'
-          else
-            'auth': 'noauth',
+          if (settings.socksAuth) 'auth': 'password' else 'auth': 'noauth',
           if (settings.socksAuth)
             'accounts': [
               {
@@ -229,6 +226,8 @@ String buildXrayConfig({
     checkBalancerTag: checkPort > 0 ? trafficBalancerTag : null,
     dnsBalancerTag: dnsViaBalancer ? trafficBalancerTag : null,
     dnsInboundTag: dnsInboundTag,
+    proxyTag: proxyTag,
+    proxyBalancerTag: trafficBalancerTag,
     balancers: balancers,
     catchAllBalancer: autoBalancerTag,
   );
@@ -351,6 +350,8 @@ Map<String, dynamic> _routing(
   String? checkBalancerTag,
   String? dnsBalancerTag,
   String? dnsInboundTag,
+  String? proxyTag,
+  String? proxyBalancerTag,
   required List<Map<String, dynamic>> balancers,
   String? catchAllBalancer,
 }) {
@@ -362,6 +363,64 @@ Map<String, dynamic> _routing(
     'port': '53',
     'outboundTag': 'dns-out',
   };
+
+  // Ручные правила пользователя. Они идут раньше правил панели: явный выбор
+  // в настройках должен перекрывать автоматику подписки.
+  final directDomains = normalizeDomainRules(settings.directDomains);
+  final proxyDomains = normalizeDomainRules(settings.proxyDomains);
+  final directGeo = normalizeGeoRules(settings.geoDirectRules);
+  final proxyGeo = normalizeGeoRules(settings.geoProxyRules);
+
+  // Xray различает доменные и IP-правила: `geosite:` кладётся в `domain`,
+  // `geoip:` — в `ip`. Иначе `geoip:` в доменном поле игнорируется ядром.
+  List<String> geoSite(Iterable<String> rules) =>
+      rules.where((rule) => rule.startsWith('geosite:')).toList();
+  List<String> geoIp(Iterable<String> rules) =>
+      rules.where((rule) => rule.startsWith('geoip:')).toList();
+
+  final canRouteViaProxy = proxyBalancerTag != null || proxyTag != null;
+
+  Map<String, dynamic> proxyTargetRule({
+    List<String>? domains,
+    List<String>? ips,
+  }) => {
+    'type': 'field',
+    if (domains != null && domains.isNotEmpty) 'domain': domains,
+    if (ips != null && ips.isNotEmpty) 'ip': ips,
+    if (proxyBalancerTag != null)
+      'balancerTag': proxyBalancerTag
+    else
+      'outboundTag': ?proxyTag,
+  };
+
+  Map<String, dynamic> geoRule(Iterable<String> rules, {required bool direct}) {
+    final domains = geoSite(rules);
+    final ips = geoIp(rules);
+    if (direct) {
+      return {
+        'type': 'field',
+        if (domains.isNotEmpty) 'domain': domains,
+        if (ips.isNotEmpty) 'ip': ips,
+        'outboundTag': 'direct',
+      };
+    }
+    return proxyTargetRule(domains: domains, ips: ips);
+  }
+
+  final userRules = <Map<String, dynamic>>[
+    if (directDomains.isNotEmpty)
+      {'type': 'field', 'domain': directDomains, 'outboundTag': 'direct'},
+    if (proxyDomains.isNotEmpty && canRouteViaProxy)
+      proxyTargetRule(domains: proxyDomains),
+    if (directGeo.isNotEmpty) geoRule(directGeo, direct: true),
+    if (proxyGeo.isNotEmpty && canRouteViaProxy)
+      geoRule(proxyGeo, direct: false),
+  ];
+
+  // `geoip:`-правила пользователя попадают в поле `ip`. Сниффинг подменяет
+  // адрес доменом, поэтому без IpIfNonMatch они не сработают — даже если
+  // панель ip-правил не присылала.
+  final userRulesHaveIp = userRules.any((rule) => rule.containsKey('ip'));
 
   Map<String, dynamic> routing;
   List<Map<String, dynamic>> rules;
@@ -377,11 +436,12 @@ Map<String, dynamic> _routing(
     // доменные подключения: TUN видит IP, сниффинг даёт домен, но IP-правило
     // уже не проверяется. IpIfNonMatch заставляет ядро резолвить домен, если
     // доменное правило не совпало, и затем проверить IP-белый список.
-    routing['domainStrategy'] ??= rules.any((rule) => rule.containsKey('ip'))
+    routing['domainStrategy'] ??=
+        (rules.any((rule) => rule.containsKey('ip')) || userRulesHaveIp)
         ? 'IpIfNonMatch'
         : 'AsIs';
   } else {
-    routing = {'domainStrategy': 'AsIs'};
+    routing = {'domainStrategy': userRulesHaveIp ? 'IpIfNonMatch' : 'AsIs'};
     rules = [
       if (settings.bypassLan)
         {
@@ -436,6 +496,7 @@ Map<String, dynamic> _routing(
           'inboundTag': [dnsInboundTag],
           'balancerTag': dnsBalancerTag,
         },
+      ...userRules,
       ...rules,
       // Правило панели с balancerTag имеет приоритет: добавленный балансир
       // подключается только когда панель не указала свой.
@@ -504,6 +565,63 @@ String? _proxyTag(
   return null;
 }
 
+final RegExp _domainPattern = RegExp(r'^[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9_])?$');
+final RegExp _geoPattern = RegExp(r'^geo(?:ip|site):[a-z0-9][a-z0-9!_.@-]*$');
+
+/// Приводит строку пользователя к доменному правилу Xray.
+///
+/// Принимает `example.com`, `*.example.com`, `.example.com`, URL и уже готовые
+/// правила `domain:`, `full:`, `keyword:`, `regexp:`. Непонятные строки
+/// отбрасываются, чтобы одна опечатка не ломала весь конфиг.
+String? normalizeDomainRule(String raw) {
+  var value = raw.trim().toLowerCase();
+  if (value.isEmpty || value.startsWith('#')) return null;
+
+  for (final prefix in const ['domain:', 'full:', 'keyword:', 'regexp:']) {
+    if (!value.startsWith(prefix)) continue;
+    final rest = value.substring(prefix.length).trim();
+    return rest.isEmpty ? null : '$prefix$rest';
+  }
+
+  if (value.contains('://')) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.host.isEmpty) return null;
+    value = uri.host;
+  }
+
+  value = value.split('/').first.split(':').first;
+  value = value.replaceFirst(RegExp(r'^\*?\.'), '');
+  if (value.isEmpty || !_domainPattern.hasMatch(value)) return null;
+  return 'domain:$value';
+}
+
+List<String> normalizeDomainRules(Iterable<String> raw) {
+  final result = <String>[];
+  final seen = <String>{};
+  for (final item in raw) {
+    final rule = normalizeDomainRule(item);
+    if (rule != null && seen.add(rule)) result.add(rule);
+  }
+  return result;
+}
+
+/// Проверяет geo-правило (`geoip:ru`, `geosite:category-ads-all`).
+String? normalizeGeoRule(String raw) {
+  final value = raw.trim().toLowerCase();
+  if (value.isEmpty || value.startsWith('#')) return null;
+  return _geoPattern.hasMatch(value) ? value : null;
+}
+
+List<String> normalizeGeoRules(Iterable<String> raw) {
+  final result = <String>[];
+  final seen = <String>{};
+  for (final item in raw) {
+    final rule = normalizeGeoRule(item);
+    if (rule != null && seen.add(rule)) result.add(rule);
+  }
+  return result;
+}
+
 /// Минимальная адаптация конфига под xray-rust 0.10.1: убираем неподдерживаемые
 /// поля и переводим burstObservatory → observatory (для балансировок).
 ///
@@ -526,23 +644,25 @@ String adaptConfigForRust(String config) {
   }
   _stripRustKeys(rust, const {'domainMatcher', 'burstObservatory'});
 
-  final panelBurst =
-      (decoded['burstObservatory'] as Map?)?.cast<String, dynamic>();
-  final panelObservatory =
-      (decoded['observatory'] as Map?)?.cast<String, dynamic>();
+  final panelBurst = (decoded['burstObservatory'] as Map?)
+      ?.cast<String, dynamic>();
+  final panelObservatory = (decoded['observatory'] as Map?)
+      ?.cast<String, dynamic>();
 
   if (panelBurst == null && panelObservatory == null) {
     return jsonEncode(rust);
   }
 
-  final ping = (panelBurst?['pingConfig'] as Map?)?.cast<String, dynamic>() ??
+  final ping =
+      (panelBurst?['pingConfig'] as Map?)?.cast<String, dynamic>() ??
       <String, dynamic>{};
   var probeInterval = (panelBurst?['probeInterval'] as String?)?.trim() ?? '';
   if (probeInterval.isEmpty) {
     probeInterval = (ping['interval'] as String?)?.trim() ?? '';
   }
   if (panelBurst == null) {
-    probeInterval = (panelObservatory?['probeInterval'] as String?)?.trim() ??
+    probeInterval =
+        (panelObservatory?['probeInterval'] as String?)?.trim() ??
         probeInterval;
   }
   if (!RegExp(r'^\d+(\.\d+)?(ns|us|ms|s|m|h)$').hasMatch(probeInterval)) {
@@ -550,13 +670,13 @@ String adaptConfigForRust(String config) {
   }
 
   final probeUrl = (panelObservatory?['probeURL'] as String?)?.trim();
-  final effectiveProbeUrl =
-      (probeUrl == null || probeUrl.isEmpty)
-          ? 'https://cp.cloudflare.com/generate_204'
-          : probeUrl;
+  final effectiveProbeUrl = (probeUrl == null || probeUrl.isEmpty)
+      ? 'https://cp.cloudflare.com/generate_204'
+      : probeUrl;
 
   // Селектор рабочих узлов: все прокси минус запасные (fallbackTag).
-  final outbounds = (rust['outbounds'] as List?)
+  final outbounds =
+      (rust['outbounds'] as List?)
           ?.whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList() ??
@@ -568,10 +688,12 @@ String adaptConfigForRust(String config) {
       if (!fallbacks.contains(Servers.tag(outbound))) Servers.tag(outbound),
   ].whereType<String>().toList();
   if (subjects.isEmpty) {
-    final fromBurst =
-        (panelBurst?['subjectSelector'] as List?)?.whereType<String>().toList();
-    final fromObservatory =
-        (panelObservatory?['subjectSelector'] as List?)?.whereType<String>().toList();
+    final fromBurst = (panelBurst?['subjectSelector'] as List?)
+        ?.whereType<String>()
+        .toList();
+    final fromObservatory = (panelObservatory?['subjectSelector'] as List?)
+        ?.whereType<String>()
+        .toList();
     subjects = fromBurst ?? fromObservatory ?? const <String>[];
   }
 

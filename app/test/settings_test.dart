@@ -13,16 +13,22 @@ void main() {
     expect(RoutingMode.fromName(null), RoutingMode.all);
   });
 
-  test('experimental Rust core is off by default and survives a round trip', () {
-    expect(const Settings().useRustCore, isFalse);
-    expect(Settings.fromJson({'tunnelMode': 'tun'}).useRustCore, isFalse);
+  test(
+    'experimental Rust core is off by default and survives a round trip',
+    () {
+      expect(const Settings().useRustCore, isFalse);
+      expect(Settings.fromJson({'tunnelMode': 'tun'}).useRustCore, isFalse);
 
-    const enabled = Settings(tunnelMode: TunnelMode.tunProxy, useRustCore: true);
-    final restored = Settings.fromJson(enabled.toJson());
-    expect(restored.useRustCore, isTrue);
-    expect(restored.tunnelMode, TunnelMode.tunProxy);
-    expect(restored.copyWith(useRustCore: false).useRustCore, isFalse);
-  });
+      const enabled = Settings(
+        tunnelMode: TunnelMode.tunProxy,
+        useRustCore: true,
+      );
+      final restored = Settings.fromJson(enabled.toJson());
+      expect(restored.useRustCore, isTrue);
+      expect(restored.tunnelMode, TunnelMode.tunProxy);
+      expect(restored.copyWith(useRustCore: false).useRustCore, isFalse);
+    },
+  );
 
   test('DNS comes from the subscription by default', () {
     const settings = Settings();
@@ -63,6 +69,50 @@ void main() {
       settings.copyWith(routingMode: RoutingMode.bypassSelected).selectedApps,
       ['c'],
     );
+  });
+
+  test('app groups, DNS profiles and rule lists survive storage', () {
+    const settings = Settings(
+      appGroups: [
+        AppGroup(id: 'g1', name: 'Banks', packages: ['ru.bank.app']),
+        AppGroup(id: 'g2', name: 'Work'),
+      ],
+      dnsProfiles: [
+        DnsProfile(id: 'd1', name: 'Cloudflare', address: '1.1.1.1'),
+      ],
+      activeDnsProfileId: 'd1',
+      directDomains: ['example.com', ' *.foo.ru '],
+      proxyDomains: ['bar.com'],
+      directDomainsPromptShown: true,
+      geoDirectRules: ['geoip:ru'],
+      geoProxyRules: ['geosite:google'],
+    );
+    final restored = Settings.fromJson(settings.toJson());
+
+    expect(restored.appGroups, hasLength(2));
+    expect(restored.appGroups.first.name, 'Banks');
+    expect(restored.appGroups.first.packages, ['ru.bank.app']);
+    expect(restored.dnsProfiles.single.address, '1.1.1.1');
+    expect(restored.activeDnsProfile?.name, 'Cloudflare');
+    expect(restored.directDomains, ['example.com', '*.foo.ru']);
+    expect(restored.proxyDomains, ['bar.com']);
+    expect(restored.directDomainsPromptShown, isTrue);
+    expect(restored.geoDirectRules, ['geoip:ru']);
+    expect(restored.geoProxyRules, ['geosite:google']);
+  });
+
+  test('clearing the active DNS profile leaves the address in place', () {
+    const settings = Settings(
+      dns: '1.1.1.1',
+      dnsUsePanel: false,
+      dnsProfiles: [
+        DnsProfile(id: 'd1', name: 'Cloudflare', address: '1.1.1.1'),
+      ],
+      activeDnsProfileId: 'd1',
+    );
+    final cleared = settings.copyWith(clearActiveDnsProfile: true);
+    expect(cleared.activeDnsProfile, isNull);
+    expect(cleared.dns, '1.1.1.1');
   });
 
   test('settings survive a storage round trip', () {
@@ -110,7 +160,10 @@ void main() {
   });
 
   test('manual hours are clamped to a sane range', () {
-    final low = Settings.fromJson({'subscriptionUpdateHours': 0, 'xrayLogRetentionHours': 0});
+    final low = Settings.fromJson({
+      'subscriptionUpdateHours': 0,
+      'xrayLogRetentionHours': 0,
+    });
     expect(low.subscriptionUpdateHours, Settings.minSubscriptionUpdateHours);
     expect(low.xrayLogRetentionHours, Settings.minLogRetentionHours);
 
@@ -140,7 +193,11 @@ void main() {
     const other = Profile(link: 'vless://b', name: 'B');
     final state = AppState(
       subscriptions: [
-        Subscription(url: 'https://panel/sub', title: 'Panel', nodes: [node, other]),
+        Subscription(
+          url: 'https://panel/sub',
+          title: 'Panel',
+          nodes: [node, other],
+        ),
       ],
       selectedId: node.id,
     );

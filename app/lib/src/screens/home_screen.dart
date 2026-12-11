@@ -6,8 +6,8 @@ import '../generated/build_info.dart';
 import '../l10n/app_localizations.dart';
 import '../models/app_state.dart';
 import '../models/profile.dart';
-import '../models/subscription.dart';
 import '../models/settings.dart';
+import '../models/subscription.dart';
 import '../services/app_log.dart';
 import '../services/connection.dart';
 import '../services/connection_check.dart';
@@ -15,6 +15,7 @@ import '../services/core.dart';
 import '../services/core_log.dart';
 import '../services/country.dart';
 import '../services/direct_apps.dart';
+import '../services/direct_domains.dart';
 import '../services/geo_assets.dart';
 import '../services/ping.dart';
 import '../services/store.dart';
@@ -30,10 +31,12 @@ import '../widgets/add_sheet.dart';
 import '../widgets/battery_dialog.dart';
 import '../widgets/common.dart';
 import '../widgets/direct_apps_dialog.dart';
+import '../widgets/direct_domains_dialog.dart';
 import '../widgets/profile_editor_sheet.dart';
 import '../widgets/provider_card.dart';
 import '../widgets/update_dialog.dart';
 import 'log_screen.dart';
+import 'server_picker_screen.dart';
 import 'subscriptions_screen.dart';
 
 /// Подпись настроек DNS: по её изменению переподключаем туннель, иначе
@@ -67,7 +70,6 @@ class _HomeScreenState extends State<HomeScreen> {
   String _coreVersion = '';
   bool _rustCore = rustCoreEnabled;
   VpnStatus _status = VpnStatus.disconnected;
-  PageController? _subscriptionPager;
 
   Timer? _ticker;
   Timer? _connectWatchdog;
@@ -78,6 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _restartingGeo = false;
   bool _autoConnectAttempted = false;
   String? _dnsSignature;
+  bool _promptDialogOpen = false;
 
   @override
   void initState() {
@@ -89,9 +92,9 @@ class _HomeScreenState extends State<HomeScreen> {
     UpdateNotifier.coreDialog.addListener(_onCoreDialog);
     GeoAssets.prompt.addListener(_onGeoPrompt);
     GeoAssets.restartRequested.addListener(_onGeoRestart);
-    DirectApps.prompt.addListener(_onDirectAppsPrompt);
+    DirectApps.prompt.addListener(_onDirectPrompt);
+    DirectDomains.prompt.addListener(_onDirectPrompt);
     Store.instance.state.addListener(_onSettingsChanged);
-    Store.instance.state.addListener(_syncSubscriptionPage);
     _geoRestartSeen = GeoAssets.restartRequested.value;
     _loadVersions();
     _syncTimer();
@@ -100,7 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _onCoreDialog();
       _onGeoPrompt();
       _onGeoRestart();
-      _onDirectAppsPrompt();
+      _onDirectPrompt();
       _maybeAutoConnect();
     });
   }
@@ -111,10 +114,9 @@ class _HomeScreenState extends State<HomeScreen> {
     UpdateNotifier.coreDialog.removeListener(_onCoreDialog);
     GeoAssets.prompt.removeListener(_onGeoPrompt);
     GeoAssets.restartRequested.removeListener(_onGeoRestart);
-    DirectApps.prompt.removeListener(_onDirectAppsPrompt);
+    DirectApps.prompt.removeListener(_onDirectPrompt);
+    DirectDomains.prompt.removeListener(_onDirectPrompt);
     Store.instance.state.removeListener(_onSettingsChanged);
-    Store.instance.state.removeListener(_syncSubscriptionPage);
-    _subscriptionPager?.dispose();
     _ticker?.cancel();
     _connectWatchdog?.cancel();
     super.dispose();
@@ -175,15 +177,39 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// При первом запуске предлагаем пустить найденные российские приложения
-  /// напрямую: у банков и госуслуг без этого часто ломаются вход и оплата.
-  void _onDirectAppsPrompt() {
-    if (!DirectApps.prompt.value || !mounted) return;
-    DirectApps.dismissPrompt();
-    final apps = DirectApps.pending.value;
-    if (apps.isEmpty) return;
-    unawaited(showDirectAppsDialog(context, apps: apps));
+  /// Предложения прямого обхода: сначала приложения, потом домены российских
+  /// сервисов. Окна показываем строго по одному — два диалога друг на друге
+  /// читаются как сбой, а флаги могут прийти из планировщика одновременно.
+  Future<void> _showDirectPrompts() async {
+    if (_promptDialogOpen || !mounted) return;
+    _promptDialogOpen = true;
+    try {
+      while (mounted) {
+        if (DirectApps.prompt.value) {
+          final apps = DirectApps.pending.value;
+          DirectApps.dismissPrompt();
+          if (apps.isNotEmpty) {
+            await showDirectAppsDialog(context, apps: apps);
+          }
+          continue;
+        }
+        if (DirectDomains.prompt.value) {
+          final domains = DirectDomains.pending.value;
+          DirectDomains.dismissPrompt();
+          if (domains.isNotEmpty) {
+            await showDirectDomainsPresetDialog(context, domains: domains);
+          }
+          continue;
+        }
+        break;
+      }
+    } finally {
+      _promptDialogOpen = false;
+    }
   }
+
+  /// Слушатель флагов обоих предложений.
+  void _onDirectPrompt() => unawaited(_showDirectPrompts());
 
   Future<void> _downloadGeoAssets() async {
     final l10n = AppLocalizations.of(context);
@@ -226,24 +252,6 @@ class _HomeScreenState extends State<HomeScreen> {
         _restartingGeo = false;
       }
     }());
-  }
-
-  void _syncSubscriptionPage() {
-    final state = Store.instance.state.value;
-    if (state.subscriptions.length <= 1 && state.profiles.isEmpty) return;
-    final groups = <_HomeGroup>[
-      if (state.profiles.isNotEmpty)
-        _HomeGroup(title: '', profiles: state.profiles, subscription: null),
-      for (final s in state.subscriptions)
-        _HomeGroup(title: s.title, profiles: s.nodes, subscription: s),
-    ];
-    if (groups.length <= 1) return;
-    final pager = _subscriptionPager;
-    if (pager == null || !pager.hasClients) return;
-    final idx = _activeGroupIndex(groups, state.selected).clamp(0, groups.length - 1);
-    if (pager.page?.round() != idx) {
-      pager.jumpToPage(idx);
-    }
   }
 
   void _onSettingsChanged() {
@@ -423,7 +431,9 @@ class _HomeScreenState extends State<HomeScreen> {
         geoAssetDir: geoAssetDir,
       );
       await Vpn.connect(
-        config: activeSettings.useRustCore ? adaptConfigForRust(config) : config,
+        config: activeSettings.useRustCore
+            ? adaptConfigForRust(config)
+            : config,
         settings: activeSettings,
         geoDir: geoAssetDir,
       );
@@ -443,22 +453,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Индекс активной подписки в списке (0, если ничего не выбрано).
-  int _activeGroupIndex(List<_HomeGroup> groups, Profile? selected) {
-    if (groups.isEmpty) return 0;
-    final url = selected?.subscriptionUrl;
-    if (url != null) {
-      for (var i = 0; i < groups.length; i++) {
-        if (groups[i].subscription?.url == url) return i;
-      }
-    }
-    // Ручные ссылки: если выбран профиль без subscriptionUrl, это первая группа.
-    if (selected != null && selected.subscriptionUrl == null && groups.isNotEmpty && groups.first.subscription == null) {
-      return 0;
-    }
-    return 0;
-  }
-
   Future<void> _select(Profile profile) async {
     // Плитки узлов остаются нажимаемыми во время подключения — не даём
     // вторая команда переподключения встать в очередь к первой.
@@ -472,8 +466,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Быстрое переключение между подписками: выбирает первый узел выбранной
-  /// подписки (как обычный выбор узла) и при активном туннеле переподключает.
   Future<void> _refresh(Subscription subscription) async {
     final l10n = AppLocalizations.of(context);
     final failure = await Subscriptions.refresh(subscription);
@@ -493,29 +485,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _ping(List<Profile> profiles) async {
     final settings = Store.instance.state.value.settings;
     await Ping.measure(profiles, settings);
-  }
-
-  Future<void> _check() async {
-    final port = Vpn.tunnelProxyPort;
-    if (_checking || port == 0) return;
-    final l10n = AppLocalizations.of(context);
-    setState(() {
-      _checking = true;
-      _lastCheck = null;
-    });
-    try {
-      final result = await const ConnectionCheck().run(port);
-      if (!mounted) return;
-      setState(() => _lastCheck = result);
-      showMessage(
-        context,
-        result.ok
-            ? l10n.fmt('checkOk', {'ms': result.ms ?? 0})
-            : l10n.fmt('checkFail', {'error': result.error ?? '—'}),
-      );
-    } finally {
-      if (mounted) setState(() => _checking = false);
-    }
   }
 
   Future<void> _editProfile(Profile profile) async {
@@ -542,6 +511,29 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     if (mounted) {
       showMessage(context, AppLocalizations.of(context).tr('saved'));
+    }
+  }
+
+  Future<void> _check() async {
+    final port = Vpn.tunnelProxyPort;
+    if (_checking || port == 0) return;
+    final l10n = AppLocalizations.of(context);
+    setState(() {
+      _checking = true;
+      _lastCheck = null;
+    });
+    try {
+      final result = await const ConnectionCheck().run(port);
+      if (!mounted) return;
+      setState(() => _lastCheck = result);
+      showMessage(
+        context,
+        result.ok
+            ? l10n.fmt('checkOk', {'ms': result.ms ?? 0})
+            : l10n.fmt('checkFail', {'error': result.error ?? '—'}),
+      );
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
@@ -572,6 +564,35 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          // Переключатель вида: компактный (одна кнопка) или развёрнутый
+          // список серверов прямо на главном. Выбор сохраняется в настройках.
+          ValueListenableBuilder<AppState>(
+            valueListenable: Store.instance.state,
+            builder: (context, state, _) {
+              final expanded = state.settings.homeLayout == HomeLayout.expanded;
+              return IconButton(
+                tooltip: expanded
+                    ? l10n.tr('collapseServers')
+                    : l10n.tr('expandServers'),
+                icon: Icon(
+                  expanded
+                      ? Icons.unfold_less_rounded
+                      : Icons.unfold_more_rounded,
+                ),
+                onPressed: () => unawaited(
+                  Store.instance.update(
+                    (s) => s.copyWith(
+                      settings: s.settings.copyWith(
+                        homeLayout: expanded
+                            ? HomeLayout.compact
+                            : HomeLayout.expanded,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
           ValueListenableBuilder<AppTheme>(
             valueListenable: ThemeController.theme,
             builder: (context, selectedTheme, _) => IconButton(
@@ -613,228 +634,32 @@ class _HomeScreenState extends State<HomeScreen> {
           valueListenable: Store.instance.state,
           builder: (context, state, _) {
             final selected = state.selected;
-            // Группы узлов: ручные ссылки (если есть) + каждая подписка.
-            // Раньше ручные ссылки пропадали, как только активной становилась
-            // подписка — теперь они всегда видны отдельным блоком/страницей.
+            final hasServers = state.allProfiles.isNotEmpty;
+            final expanded = state.settings.homeLayout == HomeLayout.expanded;
             final groups = <_HomeGroup>[
               if (state.profiles.isNotEmpty)
                 _HomeGroup(
                   title: l10n.tr('manualLinks'),
                   profiles: state.profiles,
-                  subscription: null,
                 ),
               for (final s in state.subscriptions)
                 _HomeGroup(title: s.title, profiles: s.nodes, subscription: s),
             ];
-            final activeIndex = _activeGroupIndex(groups, selected);
-            final subscription =
-                activeIndex >= 0 && activeIndex < groups.length
-                    ? groups[activeIndex].subscription
-                    : null;
-            final group = activeIndex >= 0 && activeIndex < groups.length
-                ? groups[activeIndex].profiles
-                : (state.profiles.isNotEmpty ? state.profiles : <Profile>[]);
-
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               children: [
                 const SizedBox(height: 4),
                 Center(child: _connectButton(l10n, theme)),
                 const SizedBox(height: 8),
-                Center(child: _statusLabel(l10n, theme, selected)),
-                const SizedBox(height: 12),
-                if (group.isNotEmpty) ...[
-                  if (state.settings.subscriptionsLayout ==
-                          SubscriptionsLayout.list &&
-                      groups.length > 1) ...[
-                    // Режим «все на одном экране»: подписки идут друг за другом.
-                    for (final g in groups)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: ProviderCard(
-                          profiles: g.profiles,
-                          selectedId: selected?.id,
-                          updateHours: g.subscription == null
-                              ? state.settings.subscriptionUpdateHours
-                              : g.subscription!.effectiveUpdateHours(
-                                  state.settings.subscriptionUpdateHours,
-                                ),
-                          subscription: g.subscription,
-                          onSelect: _select,
-                          onRefresh: g.subscription == null
-                              ? null
-                              : () => _refresh(g.subscription!),
-                          onPing: () => _ping(g.profiles),
-                          onManage: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const SubscriptionsScreen(),
-                            ),
-                          ),
-                          onEdit: _editProfile,
-                          expanded: g.subscription?.expanded,
-                          onExpandedChanged: g.subscription == null
-                              ? null
-                              : (value) => Subscriptions.setExpanded(
-                                  g.subscription!.url,
-                                  value,
-                                ),
-                        ),
-                      ),
-                  ] else if (groups.length > 1) ...[
-                    // Режим «листание»: одна подписка на экран, свайп влево/вправо.
-                    SizedBox(
-                      height: 24,
-                      child: Center(
-                        child: Text(
-                          '${_activeGroupIndex(groups, selected) + 1} / ${groups.length}',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    SizedBox(
-                      height: MediaQuery.of(context).size.height - 260,
-                      child: PageView.builder(
-                        controller: _subscriptionPager ??= PageController(
-                          initialPage: _activeGroupIndex(groups, selected).clamp(
-                            0,
-                            groups.length - 1,
-                          ),
-                        ),
-                        itemCount: groups.length,
-                        onPageChanged: (index) {
-                          final g = groups[index];
-                          if (g.profiles.isEmpty) return;
-                          unawaited(_select(g.profiles.first));
-                        },
-                        itemBuilder: (context, index) {
-                          final g = groups[index];
-                          return SingleChildScrollView(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 4),
-                              child: ProviderCard(
-                              profiles: g.profiles,
-                              selectedId: selected?.id,
-                              updateHours: g.subscription == null
-                                  ? state.settings.subscriptionUpdateHours
-                                  : g.subscription!.effectiveUpdateHours(
-                                      state.settings.subscriptionUpdateHours,
-                                    ),
-                              subscription: g.subscription,
-                              onSelect: _select,
-                              onRefresh: g.subscription == null
-                                  ? null
-                                  : () => _refresh(g.subscription!),
-                              onPing: () => _ping(g.profiles),
-                              onManage: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const SubscriptionsScreen(),
-                                ),
-                              ),
-                              onEdit: _editProfile,
-                              expanded: g.subscription?.expanded,
-                              onExpandedChanged: g.subscription == null
-                                  ? null
-                                  : (value) => Subscriptions.setExpanded(
-                                      g.subscription!.url,
-                                      value,
-                                    ),
-                            ),
-                          ),
-                        );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        for (var i = 0; i < groups.length; i++)
-                          Container(
-                            width: 8,
-                            height: 8,
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: i == _activeGroupIndex(groups, selected)
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.outlineVariant,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (groups.length <= 1) ...[
-                    ProviderCard(
-                      profiles: group,
-                      selectedId: selected?.id,
-                      // Карточка показывает реально настроенный интервал, а не
-                      // рекомендацию панели — как и меню «Подключение».
-                      updateHours: subscription == null
-                          ? state.settings.subscriptionUpdateHours
-                          : subscription.effectiveUpdateHours(
-                              state.settings.subscriptionUpdateHours,
-                            ),
-                      subscription: subscription,
-                      onSelect: _select,
-                      onRefresh: subscription == null
-                          ? null
-                          : () => _refresh(subscription),
-                      onPing: () => _ping(group),
-                      onManage: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const SubscriptionsScreen(),
-                        ),
-                      ),
-                      onEdit: _editProfile,
-                      expanded: subscription?.expanded,
-                      onExpandedChanged: subscription == null
-                          ? null
-                          : (value) => Subscriptions.setExpanded(
-                              subscription.url,
-                              value,
-                            ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  Center(
-                    child: TextButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const SubscriptionsScreen(),
-                        ),
-                      ),
-                      icon: const Icon(Icons.subscriptions_outlined, size: 18),
-                      label: Text(l10n.tr('manageSubscriptions')),
-                    ),
-                  ),
-                ] else ...[
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            l10n.tr('emptyTitle'),
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            l10n.tr('emptyBody'),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+                Center(child: _statusLabel(l10n, theme)),
                 const SizedBox(height: 16),
+                if (expanded)
+                  ..._expandedServers(l10n, theme, state, groups)
+                else if (hasServers)
+                  _currentServerCard(l10n, theme, state, selected)
+                else
+                  _emptyCard(l10n, theme),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -856,6 +681,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 4),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SubscriptionsScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.subscriptions_outlined, size: 18),
+                    label: Text(l10n.tr('manageSubscriptions')),
+                  ),
+                ),
               ],
             );
           },
@@ -864,43 +701,201 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _statusLabel(
+  /// Смена узла не вынесена на главный экран: одна кнопка подключается к
+  /// запомненному серверу, а полный список открывается по нажатию на карточку.
+  void _openServerPicker() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ServerPickerScreen(
+          onSelect: (profile) => unawaited(_select(profile)),
+        ),
+      ),
+    );
+  }
+
+  /// Развёрнутый режим: серверы лежат прямо на главном экране — как раньше,
+  /// с трафиком, обновлением и выбором узла внутри карточки.
+  List<Widget> _expandedServers(
     AppLocalizations l10n,
     ThemeData theme,
+    AppState state,
+    List<_HomeGroup> groups,
+  ) {
+    if (groups.isEmpty) return [_emptyCard(l10n, theme)];
+    return [
+      for (final g in groups)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: ProviderCard(
+            profiles: g.profiles,
+            selectedId: state.selected?.id,
+            updateHours: g.subscription == null
+                ? state.settings.subscriptionUpdateHours
+                : g.subscription!.effectiveUpdateHours(
+                    state.settings.subscriptionUpdateHours,
+                  ),
+            subscription: g.subscription,
+            onSelect: _select,
+            onRefresh: g.subscription == null
+                ? null
+                : () => _refresh(g.subscription!),
+            onPing: () => _ping(g.profiles),
+            onManage: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const SubscriptionsScreen(),
+              ),
+            ),
+            onEdit: _editProfile,
+            expanded: g.subscription?.expanded,
+            onExpandedChanged: g.subscription == null
+                ? null
+                : (value) =>
+                      Subscriptions.setExpanded(g.subscription!.url, value),
+          ),
+        ),
+    ];
+  }
+
+  Widget _currentServerCard(
+    AppLocalizations l10n,
+    ThemeData theme,
+    AppState state,
     Profile? selected,
   ) {
-    if (_status == VpnStatus.connected) {
-      if (selected == null) {
-        return Text(
-          l10n.tr('statusConnected'),
-          style: theme.textTheme.titleSmall?.copyWith(color: curieGood(theme)),
-        );
+    final code = selected == null ? null : Country.of(selected);
+    final name = selected == null
+        ? l10n.tr('noServerSelected')
+        : Country.cleanName(selected.name);
+    var provider = l10n.tr('manualLinks');
+    if (selected?.subscriptionUrl != null) {
+      for (final subscription in state.subscriptions) {
+        if (subscription.url == selected!.subscriptionUrl) {
+          provider = subscription.title;
+          break;
+        }
       }
-      final code = Country.of(selected);
-      // Всё лишнее (время, скорость, «Проверить») уехало в кнопку и в шапку:
-      // под кнопкой остаётся только текущий узел и результат проверки.
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+    }
+    final chips = selected?.chips ?? const <String>[];
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _busy ? null : _openServerPicker,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
             children: [
               Text(
                 code == null ? '🏳️' : Country.flag(code),
-                style: const TextStyle(fontSize: 18),
+                style: const TextStyle(fontSize: 30),
               ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  Country.cleanName(selected.name),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: curieAccent(theme),
-                  ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.tr('currentServer'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      name.isEmpty ? selected?.name ?? '—' : name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        provider,
+                        if (chips.isNotEmpty) chips.join(' · '),
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 8),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.unfold_more, color: theme.colorScheme.primary),
+                  const SizedBox(height: 2),
+                  Text(
+                    l10n.tr('changeServer'),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyCard(AppLocalizations l10n, ThemeData theme) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n.tr('emptyTitle'), style: theme.textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Text(
+            l10n.tr('emptyBody'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _statusLabel(AppLocalizations l10n, ThemeData theme) {
+    final settings = Store.instance.state.value.settings;
+    final routingSummary = switch (settings.routingMode) {
+      RoutingMode.all => l10n.tr('routingHomeSummaryAll'),
+      RoutingMode.onlySelected => l10n.fmt('routingHomeSummaryOnly', {
+        'count': settings.selectedApps.length,
+      }),
+      RoutingMode.bypassSelected => l10n.fmt('routingHomeSummaryBypass', {
+        'count': settings.selectedApps.length,
+      }),
+    };
+    final routingWidget = Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        routingSummary,
+        textAlign: TextAlign.center,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    if (_status == VpnStatus.connected) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            l10n.tr('statusConnected'),
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: curieGood(theme),
+            ),
           ),
           if (_lastCheck != null)
             Padding(
@@ -920,6 +915,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+          routingWidget,
         ],
       );
     }
@@ -933,9 +929,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final color = _status == VpnStatus.error
         ? theme.colorScheme.error
         : theme.colorScheme.onSurfaceVariant;
-    return Text(
-      label,
-      style: theme.textTheme.titleSmall?.copyWith(color: color),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: theme.textTheme.titleSmall?.copyWith(color: color)),
+        routingWidget,
+      ],
     );
   }
 
@@ -964,8 +963,9 @@ class _HomeScreenState extends State<HomeScreen> {
         onTap: busy ? null : _toggle,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 300),
-          width: 190,
-          height: 190,
+          // Чуть крупнее прежней кнопки: это самое заметное действие на экране.
+          width: 202,
+          height: 202,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             gradient: RadialGradient(

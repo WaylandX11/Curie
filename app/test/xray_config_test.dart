@@ -65,6 +65,122 @@ void main() {
     expect(json.contains('geosite:'), isFalse);
   });
 
+  test('domain rules normalize user input and skip broken lines', () {
+    expect(normalizeDomainRule('Example.COM'), 'domain:example.com');
+    expect(normalizeDomainRule('*.example.com'), 'domain:example.com');
+    expect(normalizeDomainRule('.example.com'), 'domain:example.com');
+    expect(
+      normalizeDomainRule('https://example.com/path?q=1'),
+      'domain:example.com',
+    );
+    expect(normalizeDomainRule('full:mos.ru'), 'full:mos.ru');
+    expect(normalizeDomainRule('domain:vk.com'), 'domain:vk.com');
+    expect(normalizeDomainRule('   '), isNull);
+    expect(normalizeDomainRule('bad domain'), isNull);
+    expect(normalizeDomainRules(['example.com', 'example.com', '# note']), [
+      'domain:example.com',
+    ]);
+  });
+
+  test('geo rules must be explicit geoip/geosite values', () {
+    expect(normalizeGeoRule('geoip:ru'), 'geoip:ru');
+    expect(
+      normalizeGeoRule(' GEOSITE:Category-Ads-All '),
+      'geosite:category-ads-all',
+    );
+    expect(
+      normalizeGeoRule('geosite:geolocation-!cn'),
+      'geosite:geolocation-!cn',
+    );
+    expect(normalizeGeoRule('example.com'), isNull);
+    expect(normalizeGeoRules(['geoip:ru', 'geoip:ru', 'nope']), ['geoip:ru']);
+  });
+
+  test('user domain and geo rules are written before panel rules', () {
+    final config = buildXrayConfig(
+      outbounds: [serverOutbound],
+      settings: const Settings(
+        directDomains: ['gosuslugi.ru'],
+        proxyDomains: ['example.com'],
+        geoDirectRules: ['geoip:ru'],
+        geoProxyRules: ['geosite:google'],
+      ),
+    );
+    final json = jsonDecode(config) as Map<String, dynamic>;
+    final rules = ((json['routing'] as Map)['rules'] as List)
+        .cast<Map<String, dynamic>>();
+
+    final direct = rules.firstWhere(
+      (rule) =>
+          (rule['domain'] as List?)?.contains('domain:gosuslugi.ru') ?? false,
+    );
+    expect(direct['outboundTag'], 'direct');
+
+    final proxy = rules.firstWhere(
+      (rule) =>
+          (rule['domain'] as List?)?.contains('domain:example.com') ?? false,
+    );
+    expect(proxy['outboundTag'], 'proxy');
+
+    // geosite идёт в domain, geoip — в ip: иначе ядро проигнорирует правило.
+    final geoDirect = rules.firstWhere(
+      (rule) => (rule['ip'] as List?)?.contains('geoip:ru') ?? false,
+    );
+    expect(geoDirect['outboundTag'], 'direct');
+    expect(geoDirect.containsKey('domain'), isFalse);
+
+    final geoProxy = rules.firstWhere(
+      (rule) => (rule['domain'] as List?)?.contains('geosite:google') ?? false,
+    );
+    expect(geoProxy['outboundTag'], 'proxy');
+    expect(geoProxy.containsKey('ip'), isFalse);
+
+    expect(json.containsKey('routing'), isTrue);
+    expect(config.contains('geoip:ru'), isTrue);
+    expect(config.contains('geosite:google'), isTrue);
+  });
+
+  test('user geoip rule forces IpIfNonMatch without panel ip rules', () {
+    final config = jsonDecode(
+      buildXrayConfig(
+        outbounds: [serverOutbound],
+        settings: const Settings(geoDirectRules: ['geoip:ru']),
+        base: {
+          'routing': {
+            'rules': [
+              {
+                'type': 'field',
+                'domain': ['domain:vk.com'],
+                'outboundTag': 'direct',
+              },
+            ],
+          },
+        },
+      ),
+    ) as Map<String, dynamic>;
+
+    // Сниффинг подменяет адрес доменом, поэтому без IpIfNonMatch ip-правило
+    // пользователя не сработает, даже если панель ip-правил не присылала.
+    expect((config['routing'] as Map)['domainStrategy'], 'IpIfNonMatch');
+  });
+
+  test('user geoip rule works without panel routing', () {
+    final config = jsonDecode(
+      buildXrayConfig(
+        outbounds: [serverOutbound],
+        settings: const Settings(geoProxyRules: ['geoip:us']),
+      ),
+    ) as Map<String, dynamic>;
+    final routing = config['routing'] as Map<String, dynamic>;
+    final rules = (routing['rules'] as List).cast<Map<String, dynamic>>();
+
+    expect(routing['domainStrategy'], 'IpIfNonMatch');
+    final rule = rules.firstWhere(
+      (rule) => (rule['ip'] as List?)?.contains('geoip:us') ?? false,
+    );
+    expect(rule['outboundTag'], 'proxy');
+  });
+
   test('generated observatory probes the same endpoint as the check', () {
     const backup = <String, dynamic>{
       'tag': 'proxy-2',
@@ -204,8 +320,10 @@ void main() {
       '77.88.8.8',
     );
     expect(effectiveDnsAddress(const Settings(), panelDns), '1.1.1.1');
-    expect(effectiveDnsAddress(const Settings(dnsUsePanel: true), null),
-        Settings.defaultDns);
+    expect(
+      effectiveDnsAddress(const Settings(dnsUsePanel: true), null),
+      Settings.defaultDns,
+    );
   });
 
   test('without a subscription DNS the fallback address is used', () {
@@ -553,107 +671,111 @@ void main() {
     expect((noPath['log'] as Map)['error'], 'none');
   });
 
-  test('Rust config uses native balancer failover instead of a pinned outbound', () {
-    final rust = jsonDecode(
-      adaptConfigForRust(
-        buildXrayConfig(
-          outbounds: [fallbackOutbound, primaryOutbound],
-          checkPort: 49101,
+  test(
+    'Rust config uses native balancer failover instead of a pinned outbound',
+    () {
+      final rust = jsonDecode(
+        adaptConfigForRust(
+          buildXrayConfig(
+            outbounds: [fallbackOutbound, primaryOutbound],
+            checkPort: 49101,
+          ),
         ),
-      ),
-    ) as Map<String, dynamic>;
+      ) as Map<String, dynamic>;
 
-    expect(rust.containsKey('burstObservatory'), isFalse);
-    expect(rust.containsKey('metrics'), isFalse);
-    expect(rust.containsKey('stats'), isFalse);
-    expect(rust.containsKey('policy'), isFalse);
-    expect(rust.containsKey('env'), isFalse);
+      expect(rust.containsKey('burstObservatory'), isFalse);
+      expect(rust.containsKey('metrics'), isFalse);
+      expect(rust.containsKey('stats'), isFalse);
+      expect(rust.containsKey('policy'), isFalse);
+      expect(rust.containsKey('env'), isFalse);
 
-    final routing = rust['routing'] as Map<String, dynamic>;
-    final balancers = (routing['balancers'] as List)
-        .cast<Map<String, dynamic>>();
-    expect(balancers.single['selector'], ['proxy-2']);
-    expect(balancers.single['fallbackTag'], 'proxy');
-    expect((balancers.single['strategy'] as Map)['type'], 'leastLoad');
-    expect((balancers.single['strategy'] as Map)['settings'], isEmpty);
+      final routing = rust['routing'] as Map<String, dynamic>;
+      final balancers = (routing['balancers'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(balancers.single['selector'], ['proxy-2']);
+      expect(balancers.single['fallbackTag'], 'proxy');
+      expect((balancers.single['strategy'] as Map)['type'], 'leastLoad');
+      expect((balancers.single['strategy'] as Map)['settings'], isEmpty);
 
-    final rules = (routing['rules'] as List).cast<Map<String, dynamic>>();
-    expect(rules.first['inboundTag'], ['check']);
-    expect(rules.first['balancerTag'], 'curie-auto-balancer');
-    expect(rules.first.containsKey('outboundTag'), isFalse);
+      final rules = (routing['rules'] as List).cast<Map<String, dynamic>>();
+      expect(rules.first['inboundTag'], ['check']);
+      expect(rules.first['balancerTag'], 'curie-auto-balancer');
+      expect(rules.first.containsKey('outboundTag'), isFalse);
 
-    final observatory = rust['observatory'] as Map<String, dynamic>;
-    expect(observatory['subjectSelector'], ['proxy-2']);
-    expect(observatory['probeURL'], 'https://cp.cloudflare.com/generate_204');
-    expect(observatory['probeInterval'], '30s');
-    expect(observatory['enableConcurrency'], isTrue);
-  });
+      final observatory = rust['observatory'] as Map<String, dynamic>;
+      expect(observatory['subjectSelector'], ['proxy-2']);
+      expect(observatory['probeURL'], 'https://cp.cloudflare.com/generate_204');
+      expect(observatory['probeInterval'], '30s');
+      expect(observatory['enableConcurrency'], isTrue);
+    },
+  );
 
-  test('Rust config preserves panel balancer rules and uses a reliable probe', () {
-    final base = {
-      'domainMatcher': 'hybrid',
-      'observatory': {'subjectSelector': ['proxy']},
-      'burstObservatory': {
-        'subjectSelector': ['proxy'],
-        'pingConfig': {
-          'destination': 'https://example.com/generate_204',
-          'interval': '20s',
-          'timeout': '4s',
-          'sampling': 2,
+  test(
+    'Rust config preserves panel balancer rules and uses a reliable probe',
+    () {
+      final base = {
+        'domainMatcher': 'hybrid',
+        'observatory': {
+          'subjectSelector': ['proxy'],
         },
-      },
-      'routing': {
-        'rules': [
-          {
-            'type': 'field',
-            'network': 'tcp,udp',
-            'balancerTag': 'balance',
+        'burstObservatory': {
+          'subjectSelector': ['proxy'],
+          'pingConfig': {
+            'destination': 'https://example.com/generate_204',
+            'interval': '20s',
+            'timeout': '4s',
+            'sampling': 2,
           },
-        ],
-        'balancers': [
-          {
-            'tag': 'balance',
-            'selector': ['proxy-'],
-            'strategy': {'type': 'leastPing'},
-          },
-        ],
-      },
-    };
-    final rust = jsonDecode(
-      adaptConfigForRust(
-        buildXrayConfig(
-          outbounds: [fallbackOutbound, primaryOutbound],
-          base: base,
+        },
+        'routing': {
+          'rules': [
+            {'type': 'field', 'network': 'tcp,udp', 'balancerTag': 'balance'},
+          ],
+          'balancers': [
+            {
+              'tag': 'balance',
+              'selector': ['proxy-'],
+              'strategy': {'type': 'leastPing'},
+            },
+          ],
+        },
+      };
+      final rust = jsonDecode(
+        adaptConfigForRust(
+          buildXrayConfig(
+            outbounds: [fallbackOutbound, primaryOutbound],
+            base: base,
+          ),
         ),
-      ),
-    ) as Map<String, dynamic>;
+      ) as Map<String, dynamic>;
 
-    expect(rust.containsKey('domainMatcher'), isFalse);
-    expect(rust.containsKey('burstObservatory'), isFalse);
+      expect(rust.containsKey('domainMatcher'), isFalse);
+      expect(rust.containsKey('burstObservatory'), isFalse);
 
-    final routing = rust['routing'] as Map<String, dynamic>;
-    final balancer = (routing['balancers'] as List).single;
-    expect(balancer['tag'], 'balance');
-    // Rust получает панельный селектор и стратегию без изменений: выбор хоста
-    // идёт по той же логике, что и в Xray-core.
-    expect(balancer['selector'], ['proxy-']);
-    expect(balancer['fallbackTag'], 'proxy');
-    expect((balancer['strategy'] as Map)['type'], 'leastPing');
-    expect(
-      (routing['rules'] as List).any(
-        (rule) => rule['balancerTag'] == 'balance',
-      ),
-      isTrue,
-      reason: 'панельное правило не переводится на жёсткий outboundTag',
-    );
+      final routing = rust['routing'] as Map<String, dynamic>;
+      final balancer = (routing['balancers'] as List).single;
+      expect(balancer['tag'], 'balance');
+      // Rust получает панельный селектор и стратегию без изменений: выбор хоста
+      // идёт по той же логике, что и в Xray-core.
+      expect(balancer['selector'], ['proxy-']);
+      expect(balancer['fallbackTag'], 'proxy');
+      expect((balancer['strategy'] as Map)['type'], 'leastPing');
+      expect(
+        (routing['rules'] as List).any(
+          (rule) => rule['balancerTag'] == 'balance',
+        ),
+        isTrue,
+        reason: 'панельное правило не переводится на жёсткий outboundTag',
+      );
 
-    final observatory = rust['observatory'] as Map<String, dynamic>;
-    // Зонды идут по основным outbound'ам (proxy-2), а не по fallback (proxy),
-    // чтобы Rust не уходил в несовместимый fallback.
-    expect(observatory['subjectSelector'], ['proxy-2']);
-    expect(observatory['probeURL'], 'https://cp.cloudflare.com/generate_204');
-    expect(observatory['probeInterval'], '20s');
-  });
+      final observatory = rust['observatory'] as Map<String, dynamic>;
+      // Зонды идут по основным outbound'ам (proxy-2), а не по fallback (proxy),
+      // чтобы Rust не уходил в несовместимый fallback.
+      expect(observatory['subjectSelector'], ['proxy-2']);
+      expect(observatory['probeURL'], 'https://cp.cloudflare.com/generate_204');
+      expect(observatory['probeInterval'], '20s');
+    },
+  );
 
   test('single outbound Rust config is not wrapped into a balancer', () {
     final rust = jsonDecode(
@@ -665,5 +787,4 @@ void main() {
     expect((rust['routing'] as Map).containsKey('balancers'), isFalse);
     expect((rust['routing'] as Map).containsKey('rules'), isTrue);
   });
-
 }

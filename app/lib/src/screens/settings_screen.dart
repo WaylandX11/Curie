@@ -12,6 +12,7 @@ import '../services/apps.dart';
 import '../services/core.dart';
 import '../services/device_identity.dart';
 import '../services/direct_apps.dart';
+import '../services/direct_domains.dart';
 import '../services/geo_assets.dart';
 import '../services/locale_controller.dart';
 import '../services/store.dart';
@@ -19,10 +20,13 @@ import '../services/theme_controller.dart';
 import '../services/update_checker.dart';
 import '../services/update_notifier.dart';
 import '../services/vpn.dart';
+import '../services/xray_config.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/direct_apps_dialog.dart';
+import '../widgets/direct_domains_dialog.dart';
 import '../widgets/update_dialog.dart';
+import 'app_groups_screen.dart';
 import 'app_picker_screen.dart';
 import 'log_screen.dart';
 
@@ -84,7 +88,10 @@ Future<void> _pickDns(BuildContext context) async {
   if (chosen == null || !context.mounted) return;
 
   if (chosen == _dnsPanel) {
-    await _change((settings) => settings.copyWith(dnsUsePanel: true));
+    await _change(
+      (settings) =>
+          settings.copyWith(dnsUsePanel: true, clearActiveDnsProfile: true),
+    );
     return;
   }
   if (chosen == _dnsCustom) {
@@ -98,13 +105,184 @@ Future<void> _pickDns(BuildContext context) async {
     final trimmed = value?.trim() ?? '';
     if (trimmed.isEmpty) return;
     await _change(
-      (settings) => settings.copyWith(dns: trimmed, dnsUsePanel: false),
+      (settings) => settings.copyWith(
+        dns: trimmed,
+        dnsUsePanel: false,
+        clearActiveDnsProfile: true,
+      ),
     );
     return;
   }
   await _change(
-    (settings) => settings.copyWith(dns: chosen, dnsUsePanel: false),
+    (settings) => settings.copyWith(
+      dns: chosen,
+      dnsUsePanel: false,
+      clearActiveDnsProfile: true,
+    ),
   );
+}
+
+String _newProfileId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+bool _isDnsProfileActive(Settings settings, DnsProfile profile) =>
+    !settings.dnsUsePanel &&
+    settings.activeDnsProfileId == profile.id &&
+    settings.dns == profile.address;
+
+Future<void> _addDnsProfile(BuildContext context) async {
+  final l10n = AppLocalizations.of(context);
+  final settings = Store.instance.state.value.settings;
+  final name = await promptText(
+    context,
+    title: l10n.tr('dnsProfileName'),
+    hint: l10n.tr('dnsProfileName'),
+  );
+  final trimmedName = name?.trim() ?? '';
+  if (trimmedName.isEmpty || !context.mounted) return;
+  final address = await promptText(
+    context,
+    title: l10n.tr('dnsProfileAddress'),
+    hint: l10n.tr('dnsProfileAddressHint'),
+    initial: settings.dns,
+    keyboardType: TextInputType.url,
+  );
+  final trimmedAddress = address?.trim() ?? '';
+  if (!context.mounted) return;
+  if (trimmedAddress.isEmpty || trimmedAddress.contains(RegExp(r'\s'))) {
+    if (trimmedAddress.isNotEmpty) {
+      showMessage(context, l10n.tr('dnsProfileAddressHint'));
+    }
+    return;
+  }
+  final profile = DnsProfile(
+    id: _newProfileId(),
+    name: trimmedName,
+    address: trimmedAddress,
+  );
+  await _change(
+    (s) => s.copyWith(
+      dnsProfiles: [...s.dnsProfiles, profile],
+      dns: profile.address,
+      dnsUsePanel: false,
+      activeDnsProfileId: profile.id,
+    ),
+  );
+}
+
+Future<void> _useDnsProfile(BuildContext context, DnsProfile profile) async {
+  await _change(
+    (s) => s.copyWith(
+      dns: profile.address,
+      dnsUsePanel: false,
+      activeDnsProfileId: profile.id,
+    ),
+  );
+}
+
+Future<void> _deleteDnsProfile(BuildContext context, DnsProfile profile) async {
+  final confirmed = await confirmDelete(context, profile.name);
+  if (!confirmed) return;
+  await _change(
+    (s) => s.copyWith(
+      dnsProfiles: s.dnsProfiles
+          .where((item) => item.id != profile.id)
+          .toList(),
+      clearActiveDnsProfile: s.activeDnsProfileId == profile.id,
+    ),
+  );
+}
+
+/// Диалог для списка доменов или geo-правил: по строке на элемент.
+///
+/// [normalize] приводит строку к правилу Xray и возвращает `null`, если строка
+/// некорректна. Такие строки отбрасываются, а пользователю показывается
+/// счётчик, чтобы опечатка не терялась молча.
+Future<List<String>?> _editRuleList(
+  BuildContext context, {
+  required String title,
+  required String hint,
+  required String description,
+  required List<String> initial,
+  String? Function(String raw)? normalize,
+}) async {
+  final l10n = AppLocalizations.of(context);
+  final controller = TextEditingController(text: initial.join('\n'));
+  final result = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            description,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 6,
+            maxLines: 12,
+            keyboardType: TextInputType.multiline,
+            decoration: InputDecoration(
+              hintText: hint,
+              suffixIcon: IconButton(
+                tooltip: l10n.tr('paste'),
+                icon: const Icon(Icons.content_paste),
+                onPressed: () async {
+                  final text = await clipboardText();
+                  if (text == null) return;
+                  final current = controller.text.trimRight();
+                  controller.text = current.isEmpty ? text : '$current\n$text';
+                  controller.selection = TextSelection.collapsed(
+                    offset: controller.text.length,
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.tr('cancel')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(controller.text),
+          child: Text(l10n.tr('save')),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  if (result == null) return null;
+  final lines = result
+      .split(RegExp(r'[\n,]'))
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList();
+  if (normalize == null) return lines;
+
+  final valid = <String>[];
+  final seen = <String>{};
+  var invalid = 0;
+  for (final line in lines) {
+    final value = normalize(line);
+    if (value == null) {
+      invalid++;
+    } else if (seen.add(value)) {
+      valid.add(value);
+    }
+  }
+  if (invalid > 0 && context.mounted) {
+    showMessage(context, l10n.fmt('rulesInvalidIgnored', {'count': invalid}));
+  }
+  return valid;
 }
 
 Future<void> _pickPingProfile(BuildContext context) async {
@@ -116,8 +294,9 @@ Future<void> _pickPingProfile(BuildContext context) async {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final profile
-              in PingProfile.values.where((p) => p != PingProfile.keepAlive))
+          for (final profile in PingProfile.values.where(
+            (p) => p != PingProfile.keepAlive,
+          ))
             ListTile(
               leading: Icon(
                 profile == settings.pingProfile
@@ -622,9 +801,7 @@ class SettingsScreen extends StatelessWidget {
               _Section(
                 icon: Icons.science_outlined,
                 title: l10n.tr('sectionExperimental'),
-                subtitle: settings.useRustCore
-                    ? l10n.tr('on')
-                    : l10n.tr('off'),
+                subtitle: settings.useRustCore ? l10n.tr('on') : l10n.tr('off'),
                 screen: const ExperimentalSettingsScreen(),
               ),
               _Section(
@@ -695,7 +872,8 @@ class RoutingSettingsScreen extends StatelessWidget {
                   children: [
                     if (!Apps.isSupported)
                       ListTile(title: Text(l10n.tr('appsUnavailable')))
-                    else
+                    else ...[
+                      _hint(context, l10n.tr('routingPresetHint')),
                       RadioGroup<RoutingMode>(
                         groupValue: settings.routingMode,
                         onChanged: (value) {
@@ -707,20 +885,27 @@ class RoutingSettingsScreen extends StatelessWidget {
                           children: [
                             RadioListTile<RoutingMode>(
                               value: RoutingMode.all,
-                              title: Text(l10n.tr('routingAll')),
+                              title: Text(l10n.tr('routingPresetAllTitle')),
+                              subtitle: Text(l10n.tr('routingPresetAllBody')),
+                              isThreeLine: true,
                             ),
                             RadioListTile<RoutingMode>(
                               value: RoutingMode.onlySelected,
-                              title: Text(l10n.tr('routingOnly')),
+                              title: Text(l10n.tr('routingPresetOnlyTitle')),
+                              subtitle: Text(l10n.tr('routingPresetOnlyBody')),
+                              isThreeLine: true,
                             ),
                             RadioListTile<RoutingMode>(
                               value: RoutingMode.bypassSelected,
-                              title: Text(l10n.tr('routingBypass')),
+                              title: Text(l10n.tr('routingPresetBypassTitle')),
+                              subtitle: Text(
+                                l10n.tr('routingPresetBypassBody'),
+                              ),
+                              isThreeLine: true,
                             ),
                           ],
                         ),
                       ),
-                    if (Apps.isSupported)
                       ListTile(
                         leading: const Icon(Icons.apps),
                         title: Text(l10n.tr('chooseApps')),
@@ -740,7 +925,24 @@ class RoutingSettingsScreen extends StatelessWidget {
                                 ),
                               ),
                       ),
-                    if (Apps.isSupported)
+                      ListTile(
+                        leading: const Icon(Icons.category_outlined),
+                        title: Text(l10n.tr('appGroupsTitle')),
+                        subtitle: Text(
+                          settings.appGroups.isEmpty
+                              ? l10n.tr('appGroupEmpty')
+                              : l10n.fmt('appGroupsCount', {
+                                  'count': settings.appGroups.length,
+                                }),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const AppGroupsScreen(),
+                          ),
+                        ),
+                      ),
+                      _hint(context, l10n.tr('appGroupsHint')),
                       ListTile(
                         leading: const Icon(Icons.alt_route),
                         title: Text(l10n.tr('directAppsSettings')),
@@ -750,15 +952,177 @@ class RoutingSettingsScreen extends StatelessWidget {
                           final found = await DirectApps.installedMatches();
                           if (!context.mounted) return;
                           if (found.isEmpty) {
-                            showMessage(
-                              context,
-                              l10n.tr('directAppsNone'),
-                            );
+                            showMessage(context, l10n.tr('directAppsNone'));
                             return;
                           }
                           await showDirectAppsDialog(context, apps: found);
                         },
                       ),
+                    ],
+                  ],
+                ),
+                _group(
+                  context,
+                  icon: Icons.language_outlined,
+                  title: l10n.tr('domainRulesTitle'),
+                  children: [
+                    _hint(context, l10n.tr('domainRulesHint')),
+                    ListTile(
+                      leading: const Icon(Icons.public),
+                      title: Text(l10n.tr('directDomainsSettings')),
+                      subtitle: Text(
+                        DirectDomains.missing(settings).isEmpty
+                            ? l10n.tr('directDomainsAllAdded')
+                            : l10n.fmt('directDomainsCount', {
+                                'count':
+                                    '${DirectDomains.preset.length - DirectDomains.missing(settings).length}',
+                                'total': '${DirectDomains.preset.length}',
+                              }),
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        final missing = DirectDomains.missing(settings);
+                        if (missing.isEmpty) {
+                          showMessage(
+                            context,
+                            l10n.tr('directDomainsAllAdded'),
+                          );
+                          return;
+                        }
+                        await showDirectDomainsPresetDialog(
+                          context,
+                          domains: missing,
+                        );
+                      },
+                    ),
+                    _hint(context, l10n.tr('directDomainsSettingsHint')),
+                    ListTile(
+                      leading: const Icon(Icons.south_east),
+                      title: Text(l10n.tr('domainDirect')),
+                      subtitle: Text(l10n.tr('domainRulesDirectHint')),
+                      trailing: Text(
+                        l10n.fmt('domainRulesCount', {
+                          'count': normalizeDomainRules(settings.directDomains)
+                              .length,
+                        }),
+                      ),
+                      onTap: () async {
+                        final rules = await _editRuleList(
+                          context,
+                          title: l10n.tr('domainDirect'),
+                          hint: 'example.com\nexample.org\nfull:intranet.local',
+                          description: l10n.tr('domainRulesDirectHint'),
+                          initial: settings.directDomains,
+                          normalize: normalizeDomainRule,
+                        );
+                        if (rules == null) return;
+                        await _change((s) => s.copyWith(directDomains: rules));
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.north_east),
+                      title: Text(l10n.tr('domainProxy')),
+                      subtitle: Text(l10n.tr('domainRulesProxyHint')),
+                      trailing: Text(
+                        l10n.fmt('domainRulesCount', {
+                          'count': normalizeDomainRules(settings.proxyDomains)
+                              .length,
+                        }),
+                      ),
+                      onTap: () async {
+                        final rules = await _editRuleList(
+                          context,
+                          title: l10n.tr('domainProxy'),
+                          hint: 'example.com\nfull:service.example',
+                          description: l10n.tr('domainRulesProxyHint'),
+                          initial: settings.proxyDomains,
+                          normalize: normalizeDomainRule,
+                        );
+                        if (rules == null) return;
+                        await _change((s) => s.copyWith(proxyDomains: rules));
+                      },
+                    ),
+                    if (Vpn.status.value == VpnStatus.connected)
+                      _hint(context, l10n.tr('reconnectHint')),
+                  ],
+                ),
+                _group(
+                  context,
+                  icon: Icons.travel_explore,
+                  title: l10n.tr('geoRulesTitle'),
+                  children: [
+                    _hint(context, l10n.tr('geoRulesHint')),
+                    if (settings.geoDirectRules.isNotEmpty ||
+                        settings.geoProxyRules.isNotEmpty)
+                      ValueListenableBuilder<List<GeoAssetInfo>>(
+                        valueListenable: GeoAssets.status,
+                        builder: (context, infos, _) {
+                          // Пустой список означает «статус ещё не читали» —
+                          // предупреждать в этом случае нельзя.
+                          final missing =
+                              infos.isNotEmpty &&
+                              infos.any((info) => !info.exists);
+                          if (!missing) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            child: Text(
+                              l10n.tr('geoRulesMissingAssets'),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                            ),
+                          );
+                        },
+                      ),
+                    ListTile(
+                      leading: const Icon(Icons.south_east),
+                      title: Text(l10n.tr('geoRulesDirect')),
+                      subtitle: Text(l10n.tr('geoRulesDirectHint')),
+                      trailing: Text(
+                        l10n.fmt('domainRulesCount', {
+                          'count': normalizeGeoRules(settings.geoDirectRules)
+                              .length,
+                        }),
+                      ),
+                      onTap: () async {
+                        final rules = await _editRuleList(
+                          context,
+                          title: l10n.tr('geoRulesDirect'),
+                          hint: l10n.tr('geoRulesEditorHint'),
+                          description: l10n.tr('geoRulesDirectHint'),
+                          initial: settings.geoDirectRules,
+                          normalize: normalizeGeoRule,
+                        );
+                        if (rules == null) return;
+                        await _change((s) => s.copyWith(geoDirectRules: rules));
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.north_east),
+                      title: Text(l10n.tr('geoRulesProxy')),
+                      subtitle: Text(l10n.tr('geoRulesProxyHint')),
+                      trailing: Text(
+                        l10n.fmt('domainRulesCount', {
+                          'count': normalizeGeoRules(settings.geoProxyRules)
+                              .length,
+                        }),
+                      ),
+                      onTap: () async {
+                        final rules = await _editRuleList(
+                          context,
+                          title: l10n.tr('geoRulesProxy'),
+                          hint: l10n.tr('geoRulesEditorHint'),
+                          description: l10n.tr('geoRulesProxyHint'),
+                          initial: settings.geoProxyRules,
+                          normalize: normalizeGeoRule,
+                        );
+                        if (rules == null) return;
+                        await _change((s) => s.copyWith(geoProxyRules: rules));
+                      },
+                    ),
+                    if (Vpn.status.value == VpnStatus.connected)
+                      _hint(context, l10n.tr('reconnectHint')),
                   ],
                 ),
                 _group(
@@ -976,9 +1340,8 @@ class ConnectionSettingsScreen extends StatelessWidget {
                         secondary: const Icon(Icons.lock_outline),
                         title: Text(l10n.tr('socksAuth')),
                         value: settings.socksAuth,
-                        onChanged: (value) => _change(
-                          (s) => s.copyWith(socksAuth: value),
-                        ),
+                        onChanged: (value) =>
+                            _change((s) => s.copyWith(socksAuth: value)),
                       ),
                       if (settings.socksAuth) ...[
                         ListTile(
@@ -1029,6 +1392,36 @@ class ConnectionSettingsScreen extends StatelessWidget {
                       ),
                       onTap: () => _pickDns(context),
                     ),
+                    _hint(context, l10n.tr('dnsProfileHint')),
+                    for (final profile in settings.dnsProfiles)
+                      ListTile(
+                        leading: Icon(
+                          _isDnsProfileActive(settings, profile)
+                              ? Icons.radio_button_checked
+                              : Icons.dns_outlined,
+                          color: _isDnsProfileActive(settings, profile)
+                              ? curieAccent(theme)
+                              : null,
+                        ),
+                        title: Text(profile.name),
+                        subtitle: Text(
+                          _isDnsProfileActive(settings, profile)
+                              ? '${profile.address} · '
+                                    '${l10n.tr('dnsProfileActive')}'
+                              : profile.address,
+                        ),
+                        trailing: IconButton(
+                          tooltip: l10n.tr('dnsProfileDelete'),
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () => _deleteDnsProfile(context, profile),
+                        ),
+                        onTap: () => _useDnsProfile(context, profile),
+                      ),
+                    ListTile(
+                      leading: const Icon(Icons.add),
+                      title: Text(l10n.tr('dnsProfileAdd')),
+                      onTap: () => _addDnsProfile(context),
+                    ),
                     SwitchListTile(
                       secondary: const Icon(Icons.route_outlined),
                       title: Text(l10n.tr('dnsTunnel')),
@@ -1071,7 +1464,6 @@ class AppearanceSettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(l10n.tr('sectionAppearance'))),
       body: SafeArea(
@@ -1104,52 +1496,6 @@ class AppearanceSettingsScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-                ValueListenableBuilder<AppState>(
-                    valueListenable: Store.instance.state,
-                    builder: (context, state, _) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            l10n.tr('displayMode'),
-                            style: theme.textTheme.labelMedium,
-                          ),
-                          const SizedBox(height: 6),
-                          SegmentedButton<SubscriptionsLayout>(
-                            segments: [
-                              ButtonSegment(
-                                value: SubscriptionsLayout.pager,
-                                icon: const Icon(Icons.view_carousel_outlined, size: 16),
-                                label: Text(l10n.tr('displayPager')),
-                              ),
-                              ButtonSegment(
-                                value: SubscriptionsLayout.list,
-                                icon: const Icon(Icons.view_agenda_outlined, size: 16),
-                                label: Text(l10n.tr('displayList')),
-                              ),
-                            ],
-                            selected: {state.settings.subscriptionsLayout},
-                            onSelectionChanged: (value) {
-                              if (value.isEmpty) return;
-                              unawaited(
-                                Store.instance.update(
-                                  (s) => s.copyWith(
-                                    settings: s.settings.copyWith(
-                                      subscriptionsLayout: value.first,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ValueListenableBuilder<Locale?>(
                   valueListenable: LocaleController.locale,
                   builder: (context, locale, _) => RadioGroup<String>(
@@ -1291,9 +1637,7 @@ class ExperimentalSettingsScreen extends StatelessWidget {
                       value: settings.useRustCore,
                       title: Text(l10n.tr('useRustCore')),
                       subtitle: Text(
-                        settings.useRustCore
-                            ? l10n.tr('on')
-                            : l10n.tr('off'),
+                        settings.useRustCore ? l10n.tr('on') : l10n.tr('off'),
                       ),
                       onChanged: (value) => _change(
                         (settings) => settings.copyWith(useRustCore: value),
@@ -1306,9 +1650,7 @@ class ExperimentalSettingsScreen extends StatelessWidget {
                         leading: const Icon(Icons.memory),
                         title: Text(l10n.tr('coreVersion')),
                         subtitle: Text(
-                          coreLabel(
-                            snapshot.data ?? libXrayVersion,
-                          ),
+                          coreLabel(snapshot.data ?? libXrayVersion),
                         ),
                       ),
                     ),

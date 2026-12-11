@@ -20,8 +20,18 @@ class LogScreen extends StatefulWidget {
 
 enum _LogSource { app, core }
 
+enum _LogFilter { all, errors, dns, connection }
+
+String _filterKey(_LogFilter filter) => switch (filter) {
+  _LogFilter.all => 'logFilterAll',
+  _LogFilter.errors => 'logFilterErrors',
+  _LogFilter.dns => 'logFilterDns',
+  _LogFilter.connection => 'logFilterConnection',
+};
+
 class _LogScreenState extends State<LogScreen> {
   _LogSource _source = _LogSource.app;
+  _LogFilter _filter = _LogFilter.all;
   List<String> _coreLines = const [];
 
   @override
@@ -31,8 +41,8 @@ class _LogScreenState extends State<LogScreen> {
   }
 
   Duration get _retention => Duration(
-        hours: Store.instance.state.value.settings.xrayLogRetentionHours,
-      );
+    hours: Store.instance.state.value.settings.xrayLogRetentionHours,
+  );
 
   Future<void> _loadCore() async {
     final lines = await CoreLog.read(retention: _retention);
@@ -62,7 +72,10 @@ class _LogScreenState extends State<LogScreen> {
         status == VpnStatus.connecting ||
         status == VpnStatus.disconnecting) {
       if (mounted) {
-        showMessage(context, AppLocalizations.of(context).tr('logClearDisconnect'));
+        showMessage(
+          context,
+          AppLocalizations.of(context).tr('logClearDisconnect'),
+        );
       }
       return;
     }
@@ -122,33 +135,58 @@ class _LogScreenState extends State<LogScreen> {
                 },
               ),
             ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(
+                      l10n.tr('logFilter'),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  for (final filter in _LogFilter.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(l10n.tr(_filterKey(filter))),
+                        selected: _filter == filter,
+                        onSelected: (_) => setState(() => _filter = filter),
+                      ),
+                    ),
+                ],
+              ),
+            ),
             Expanded(
               child: _source == _LogSource.app
                   ? ValueListenableBuilder<List<LogEntry>>(
                       valueListenable: AppLog.entries,
                       builder: (context, entries, _) {
                         if (entries.isEmpty) return _empty(l10n, theme);
-                        return _list(
-                          entries
-                              .map((entry) => MapEntry(
-                                    entry.format(),
-                                    _isError(entry.message),
-                                  ))
-                              .toList()
-                              .reversed
-                              .toList(),
-                          theme,
-                        );
+                        final filtered = entries
+                            .where(_matchesAppEntry)
+                            .map(
+                              (entry) => MapEntry(
+                                entry.format(),
+                                _isError(entry.message),
+                              ),
+                            )
+                            .toList()
+                            .reversed
+                            .toList();
+                        if (filtered.isEmpty) {
+                          return _emptyFiltered(l10n, theme);
+                        }
+                        return _list(filtered, theme);
                       },
                     )
                   : (_coreLines.isEmpty
-                      ? _empty(l10n, theme)
-                      : _list(
-                          _coreLines.reversed
-                              .map((line) => MapEntry(line, _isError(line)))
-                              .toList(),
-                          theme,
-                        )),
+                        ? _empty(l10n, theme)
+                        : _coreList(l10n, theme)),
             ),
           ],
         ),
@@ -157,13 +195,65 @@ class _LogScreenState extends State<LogScreen> {
   }
 
   Widget _empty(AppLocalizations l10n, ThemeData theme) => Center(
-        child: Text(
-          l10n.tr('logEmpty'),
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      );
+    child: Text(
+      l10n.tr('logEmpty'),
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  Widget _emptyFiltered(AppLocalizations l10n, ThemeData theme) => Center(
+    child: Text(
+      l10n.tr('logFilterEmpty'),
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  Widget _coreList(AppLocalizations l10n, ThemeData theme) {
+    final filtered = _coreLines.reversed
+        .where(_matchesCoreLine)
+        .map((line) => MapEntry(line, _isError(line)))
+        .toList();
+    if (filtered.isEmpty) return _emptyFiltered(l10n, theme);
+    return _list(filtered, theme);
+  }
+
+  bool _matchesAppEntry(LogEntry entry) {
+    final lower = entry.message.toLowerCase();
+    return switch (_filter) {
+      _LogFilter.all => true,
+      _LogFilter.errors => _isError(entry.message),
+      _LogFilter.dns =>
+        entry.tag == 'dns' ||
+            lower.contains('dns') ||
+            lower.contains('резолв') ||
+            lower.contains('resolve'),
+      _LogFilter.connection =>
+        const {'vpn', 'check', 'routing', 'subscription'}.contains(entry.tag) ||
+            lower.contains('подключ') ||
+            lower.contains('connect') ||
+            lower.contains('tunnel') ||
+            lower.contains('туннел'),
+    };
+  }
+
+  bool _matchesCoreLine(String line) {
+    final lower = line.toLowerCase();
+    return switch (_filter) {
+      _LogFilter.all => true,
+      _LogFilter.errors => _isError(line),
+      _LogFilter.dns => lower.contains('dns'),
+      _LogFilter.connection =>
+        lower.contains('connect') ||
+            lower.contains('vpn') ||
+            lower.contains('tunnel') ||
+            lower.contains('proxy') ||
+            lower.contains('socks'),
+    };
+  }
 
   Widget _list(List<MapEntry<String, bool>> lines, ThemeData theme) =>
       ListView.separated(

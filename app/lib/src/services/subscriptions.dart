@@ -51,7 +51,7 @@ class Subscriptions {
         );
       });
       final total = Store.instance.state.value.subscriptions.length;
-      AppLog.add('subscription', 'добавлена: ${loaded.title} (всего: $total, url: ${loaded.url})');
+      AppLog.add('subscription', 'добавлена: ${loaded.title} (всего: $total, url: ${AppLog.redactUrl(loaded.url)})');
       await GeoAssets.noteSubscription(loaded);
       await _syncUpdateHours();
       return null;

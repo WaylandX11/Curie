@@ -3,6 +3,7 @@ import 'dart:async';
 import 'app_log.dart';
 import 'core_log.dart';
 import 'direct_apps.dart';
+import 'direct_domains.dart';
 import 'geo_assets.dart';
 import 'store.dart';
 import 'subscriptions.dart';
@@ -27,12 +28,18 @@ class CurieSchedulers {
   static Future<void> start() async {
     if (_started) return;
     _started = true;
-    await _pruneCoreLogIfIdle();
-    await GeoAssets.refreshStatus();
+    // Сбой чтения geo-статуса не должен отменять сами таймеры.
+    try {
+      await _pruneCoreLogIfIdle();
+      await GeoAssets.refreshStatus();
+    } on Object catch (e) {
+      AppLog.add('scheduler', 'инициализация: $e');
+    }
     unawaited(GeoAssets.noticeStoredSubscriptions());
     // Предложение прямого обхода — тоже после первого кадра: список пакетов
     // приходит с платформы и не должен задерживать запуск.
     unawaited(DirectApps.maybePrompt());
+    unawaited(DirectDomains.maybePrompt());
 
     // Первый проход после первого кадра: сеть не должна задерживать запуск UI.
     Timer(const Duration(seconds: 2), () {
@@ -97,6 +104,9 @@ class CurieSchedulers {
         onlyStale: true,
         intervalHours: settings.subscriptionUpdateHours,
       );
+    } on Object catch (e) {
+      // Таймер не должен падать с необработанной ошибкой: сеть бывает любой.
+      AppLog.add('subscription', 'автообновление: $e');
     } finally {
       _subscriptionsBusy = false;
     }
@@ -107,6 +117,8 @@ class CurieSchedulers {
     _updatesBusy = true;
     try {
       await UpdateChecker.check(force: force, showCoreDialog: true);
+    } on Object catch (e) {
+      AppLog.add('update', 'проверка обновлений: $e');
     } finally {
       _updatesBusy = false;
     }

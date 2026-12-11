@@ -14,6 +14,7 @@ class Store {
   final ValueNotifier<AppState> state = ValueNotifier(const AppState());
 
   Future<void>? _loaded;
+  Future<void> _writes = Future<void>.value();
 
   Future<void> load() => _loaded ??= _load();
 
@@ -36,9 +37,14 @@ class Store {
     }
   }
 
-  Future<void> update(AppState Function(AppState current) change) async {
+  /// Состояние меняется сразу, а на диск записи уходят по очереди: два
+  /// параллельных `write` пишут один и тот же `.tmp`, и более медленная
+  /// запись может затереть свежую.
+  Future<void> update(AppState Function(AppState current) change) {
     final next = change(state.value);
     state.value = next;
-    await _vault.write(next.toJson());
+    final write = _writes.then((_) => _vault.write(next.toJson()));
+    _writes = write.catchError((Object _) {});
+    return write;
   }
 }
