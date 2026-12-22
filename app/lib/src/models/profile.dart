@@ -1,3 +1,5 @@
+import '../services/outbound_format.dart';
+
 /// Сервер. Приходит либо ссылкой (`vless://…`), либо готовым JSON-узлом
 /// из JSON-подписки — второй случай основной для Remnawave.
 class Profile {
@@ -139,27 +141,19 @@ class OutboundDetails {
 }
 
 OutboundDetails outboundDetails(Map<String, dynamic> outbound) {
+  // Плоский формат и старые `vnext[]`/`servers[]` читаются одинаково.
+  final flat = flattenOutboundSettings(outbound);
   final settings =
-      (outbound['settings'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+      (flat['settings'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
   final stream =
-      (outbound['streamSettings'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
-
-  final server = _firstServer(settings, 'vnext') ?? _firstServer(settings, 'servers');
+      (flat['streamSettings'] as Map?)?.cast<String, dynamic>() ??
+      const <String, dynamic>{};
 
   return OutboundDetails(
-    address: (server?['address'] as String?) ?? (settings['address'] as String?),
-    port: (server?['port'] as num?)?.toInt() ?? (settings['port'] as num?)?.toInt(),
-    protocol: outbound['protocol'] as String?,
+    address: settings['address'] as String?,
+    port: (settings['port'] as num?)?.toInt(),
+    protocol: flat['protocol'] as String?,
     network: (stream['network'] as String?) ?? 'tcp',
     security: stream['security'] as String?,
   );
-}
-
-Map<String, dynamic>? _firstServer(Map<String, dynamic> settings, String key) {
-  final list = settings[key];
-  if (list is List && list.isNotEmpty) {
-    final first = list.first;
-    if (first is Map) return first.cast<String, dynamic>();
-  }
-  return null;
 }

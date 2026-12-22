@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [libXray](https://github.com/XTLS/libXray) | MIT, © XTLS | Обёртка над Xray-core, готовый `libXray.aar` |
 | [Xray-core](https://github.com/XTLS/Xray-core) | MPL-2.0, © XTLS | Сетевое ядро внутри `libXray` |
-| [xray-rust-mobile](https://github.com/aimalygin/xray-rust-mobile) | MPL-2.0, © aimalygin | Экспериментальное Rust-ядро (`0.10.1`, по умолчанию выключено) |
+| [xray-rust-mobile](https://github.com/aimalygin/xray-rust-mobile) | MPL-2.0, © aimalygin | Экспериментальное Rust-ядро (`0.12.0`, по умолчанию выключено) |
 | [Flutter](https://flutter.dev) / Dart SDK | BSD-3-Clause, © Google | UI-фреймворк и инструменты сборки |
 | `cryptography` | Apache-2.0 / BSD-3-Clause | Шифрование локального хранилища |
 | `crypto` | BSD-3-Clause | SHA-256 для geoip.dat/geosite.dat |

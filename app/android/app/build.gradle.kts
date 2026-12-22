@@ -80,7 +80,7 @@ dependencies {
     implementation(files("libs/libXray.aar"))
     // Экспериментальное Rust-ядро (MPL-2.0), выключаемое в интерфейсе.
     // Обычный путь по умолчанию остаётся на libXray.
-    implementation("io.github.aimalygin:xray-rust-mobile:0.10.1")
+    implementation("io.github.aimalygin:xray-rust-mobile:0.12.0")
 }
 
 flutter {

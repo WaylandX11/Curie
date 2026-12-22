@@ -24,7 +24,7 @@
 | Состояние | `ValueNotifier` + `setState`; Riverpod подключим, когда экранов станет больше |
 | Android-туннель | Kotlin: `VpnService` + `libXray.aar`; experimental — `CurieRustVpnService` + `xray-rust-mobile.aar` |
 | iOS-туннель | Swift: `NEPacketTunnelProvider` + `LibXray.xcframework` |
-| Ядро | Xray-core внутри libXray, версия фиксируется в `core.lock.json`; опционально Rust через `xray-rust-mobile 0.10.1` |
+| Ядро | Xray-core внутри libXray, версия фиксируется в `core.lock.json`; опционально Rust через `xray-rust-mobile 0.12.0` |
 
 ## Режимы туннеля
 
@@ -55,17 +55,17 @@
 его через `xray_core_set_tun_mtu`. Kotlin оставляет только очистку
 Go-специфичных полей.
 
-Балансировка в Rust делает то же, что и в Go, но на поддерживаемом в AAR 0.10.1
+Балансировка в Rust делает то же, что и в Go, но на поддерживаемом в AAR 0.12.0
 наборе полей: `observatory` с `subjectSelector` рабочего узла (`proxy-2`),
 балансировщик со стратегией `leastLoad` и `fallbackTag` запасного (`proxy`).
-`burstObservatory` в 0.10.1 ещё не поддерживается и удаляется из конфига.
+`burstObservatory` в 0.12.0 ещё не поддерживается и удаляется из конфига.
 Пока зонд видит рабочий узел живым, новые потоки идут через него; после двух
 неудачных зондов (интервал 30 с) — через запасной; когда зонды снова начинают
 отвечать — снова через рабочий.
 Правила с `balancerTag` больше не подменяются на жёсткий `outboundTag`, поэтому
 «Проверить», DNS и TUN идут по одному и тому же пути с failover.
 
-Не все панельные XHTTP-конфиги работают в 0.10.1: нестандартные значения
+Не все панельные XHTTP-конфиги работают в 0.12.0: нестандартные значения
 `xhttpSettings.extra` (например `uplinkHTTPMethod: GET`, данные и sequencing
 в заголовках/query, `xPaddingMethod: tokenish`) rust принимает, но сессия не
 открывается — туннель поднимается, а трафик не идёт. Curie не фильтрует такие
@@ -78,8 +78,8 @@ Go-специфичных полей.
 `geodataSearchDirectory()` — это тот же приватный каталог, куда скачиваются
 `geoip.dat`/`geosite.dat`. Счётчики трафика приходят из
 `XrayVpnRuntimeSnapshot.tunStats` по MethodChannel. Версия в интерфейсе пишется
-как `xray-rust 0.10.1` — это версия координаты AAR, а не внутренний номер FFI
-(`ffiInfo()` сообщал `1.17`). На экране «О приложении» версия Rust-ядра
+как `xray-rust 0.12.0` — это версия координаты AAR, а не внутренний номер FFI
+(`ffiInfo()` сообщает `1.19`). На экране «О приложении» версия Rust-ядра
 показывается отдельной строкой всегда, даже когда активен libXray.
 Сессия конфига шифруется в Android Keystore точно так же, как в Go-сервисе.
 
@@ -138,7 +138,11 @@ Xray получает SOCKS5-вход с тегом `socks` и правилом 
 3. Dart собирает конфиг (`buildXrayConfig`): серверные outbound'ы, `freedom` (direct),
    `dns` (dns-out), `tun`-inbound со сниффингом (если режим с TUN), `socks`-inbound
    (если режим с прокси), DNS-модуль и правила маршрутизации. Geo-файлы не нужны:
-   приватные сети перечислены CIDR'ами.
+   приватные сети перечислены CIDR'ами. Настройки outbound'ов приводятся к плоскому
+   формату (`app/lib/src/services/outbound_format.dart`): `address`, `port` и поля
+   пользователя лежат прямо в `settings`, а устаревшие `settings.vnext[]` и
+   `settings.servers[]` (удалённые в Xray-core v26.12.22) вырезаются. Старые
+   подписки и сохранённые узлы продолжают работать: чтение поддерживает обе формы.
 4. Dart зовёт канал `io.github.waylandx11.curie/bridge`, метод `connect(config)`.
 5. `MainActivity` запрашивает `POST_NOTIFICATIONS` (Android 13+, иначе уведомление и значок не видны).
    Для режима `proxy` разрешение VPN не нужно: сервис стартует сразу. В остальных режимах

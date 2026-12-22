@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../models/profile.dart';
+import 'outbound_format.dart';
 import 'server_selection.dart';
 import 'subscription_parser.dart';
 import 'xray.dart';
@@ -134,7 +135,8 @@ Map<String, dynamic> pingBatchItem(ProfilePingTargets plan, PingTarget target) {
   final tag = target.tag;
   return {
     'xrayJson': jsonEncode({
-      'outbounds': tag != null ? plan.outbounds : [target.outbound],
+      'outbounds':
+          flattenOutbounds(tag != null ? plan.outbounds : [target.outbound]),
     }),
     'outboundTag': ?tag,
   };

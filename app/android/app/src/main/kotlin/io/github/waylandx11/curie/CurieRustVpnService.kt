@@ -45,7 +45,7 @@ class CurieRustVpnService : XrayVpnService() {
         const val EXTRA_BYPASSED = "bypassed"
 
         /** Версия мобильной обёртки AAR; показываем её, а не внутренний FFI. */
-        private const val AAR_VERSION = "0.10.1"
+        private const val AAR_VERSION = "0.12.0"
 
         private const val CHANNEL_ID = "vpn"
         private const val NOTIFICATION_ID = 1
@@ -86,7 +86,7 @@ class CurieRustVpnService : XrayVpnService() {
         /**
          * Убираем только то, что относится к Go-ядру и его локальным сервисам.
          * Селекторы, стратегии и `fallbackTag` остаются панельными — Rust
-         * 0.10.1 понимает их нативно, поэтому правила с `balancerTag` здесь
+         * 0.12.0 понимает их нативно, поэтому правила с `balancerTag` здесь
          * трогать нельзя. Dart лишь заменяет неподдерживаемый
          * `burstObservatory` на обычный `observatory`.
          */

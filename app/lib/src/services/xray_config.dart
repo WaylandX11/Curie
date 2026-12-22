@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../models/settings.dart';
+import 'outbound_format.dart';
 import 'server_selection.dart';
 
 /// Собирает рабочий конфиг Xray для TUN-режима.
@@ -78,7 +79,9 @@ String buildXrayConfig({
   if (!_hasTag(merged, 'dns-out')) {
     merged.add({'tag': 'dns-out', 'protocol': 'dns'});
   }
-  config['outbounds'] = merged;
+  // Xray-core v26.12.22 убрал вложенные `settings.vnext[]`/`settings.servers[]`:
+  // рабочий конфиг всегда собирается в плоском формате.
+  config['outbounds'] = flattenOutbounds(merged);
 
   // В конфигах Remnawave запасной хост (`proxy`) стоит первым, а рабочие —
   // `proxy-2`, `proxy-3`. DNS и локальная проверка должны идти через рабочий
@@ -622,15 +625,16 @@ List<String> normalizeGeoRules(Iterable<String> raw) {
   return result;
 }
 
-/// Минимальная адаптация конфига под xray-rust 0.10.1: убираем неподдерживаемые
+/// Минимальная адаптация конфига под xray-rust 0.12.0: убираем неподдерживаемые
 /// поля и переводим burstObservatory → observatory (для балансировок).
 ///
 /// Селектор зондов строится из outbound'ов, исключая запасной хост
 /// (fallbackTag): зондировать fallback нет смысла — он не участвует в
 /// балансировке, а в несовместимом случае мог бы увести Rust в fallback.
 String adaptConfigForRust(String config) {
-  final decoded = jsonDecode(config);
-  if (decoded is! Map<String, dynamic>) return config;
+  final parsed = jsonDecode(config);
+  if (parsed is! Map<String, dynamic>) return config;
+  final decoded = flattenConfigOutbounds(parsed);
   final rust = <String, dynamic>{...decoded};
 
   for (final key in const [

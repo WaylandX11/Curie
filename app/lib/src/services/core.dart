@@ -8,7 +8,7 @@ import 'xray.dart';
 
 /// Версия координаты `io.github.aimalygin:xray-rust-mobile` из build.gradle.kts.
 /// Показывается в «О приложении» даже когда активно Go-ядро.
-const String rustCoreVersionFallback = '0.10.1';
+const String rustCoreVersionFallback = '0.12.0';
 
 /// Версия активного ядра. По умолчанию это libXray (Go), но если в
 /// «Экспериментальном» включено Rust-ядро, подпись и User-Agent должны
@@ -38,7 +38,7 @@ Future<String> coreVersion({bool? rust}) async {
   return version.trim().isEmpty ? libXrayVersion : version;
 }
 
-/// Подпись в интерфейсе: «Xray 26.11.9» или «xray-rust 0.10.1».
+/// Подпись в интерфейсе: «Xray 26.11.9» или «xray-rust 0.12.0».
 String coreLabel(String version, {bool? rust}) {
   final clean = version
       .trim()
@@ -49,7 +49,7 @@ String coreLabel(String version, {bool? rust}) {
   return '$name $clean'.trim();
 }
 
-/// Подпись версии Rust-ядра: «xray-rust 0.10.1» независимо от активного ядра.
+/// Подпись версии Rust-ядра: «xray-rust 0.12.0» независимо от активного ядра.
 String rustCoreLabel(String version) {
   final clean = version
       .trim()
