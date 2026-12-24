@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:curie/src/generated/build_info.dart';
+import 'package:curie/src/generated/core_info.dart';
 import 'package:curie/src/services/user_agent.dart';
 import 'package:curie/src/services/xray.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,10 +44,10 @@ void main() {
     expect(
       formatUserAgent(
         appVersion: '26.11.25.1000',
-        xrayVersion: 'v26.11.9',
+        xrayVersion: libXrayVersion,
         platform: 'Android17',
       ),
-      'Curie/26.11.25.1000/26.11.9/Android17',
+      'Curie/26.11.25.1000/${libXrayVersion.replaceFirst(RegExp(r'^v'), '')}/Android17',
     );
   });
 
@@ -57,7 +58,7 @@ void main() {
         xrayVersion: '',
         platform: 'ios',
       ),
-      'Curie/26.11.24.1513/26.11.9/ios',
+      'Curie/26.11.24.1513/${libXrayVersion.replaceFirst(RegExp(r'^v'), '')}/ios',
     );
     expect(
       formatUserAgent(

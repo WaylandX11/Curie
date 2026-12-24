@@ -161,7 +161,7 @@ class Ping {
     final remaining = <String, int>{};
     final bestPrimary = <String, PingResult>{};
     final bestFallback = <String, PingResult>{};
-    // Ядро 26.11.9 не понимает `warm`. Раньше keepAlive тихо превращался в
+    // libXray не понимает `warm`. Раньше keepAlive тихо превращался в
     // обычный одиночный запрос; теперь это честные два независимых запроса
     // (как Double), а не выдаётся за «чистый» ответ без handshake.
     final runs = settings.pingProfile == PingProfile.single ? 1 : 2;

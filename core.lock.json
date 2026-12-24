@@ -1,9 +1,9 @@
 {
     "library":  "libXray",
-    "version":  "v26.11.9",
-    "publishedAt":  "2026-11-09T12:39:27Z",
+    "version":  "v26.12.22",
+    "publishedAt":  "2026-12-23T07:14:37Z",
     "asset":  "libxray-android.zip",
-    "sha256":  "1b1aa12124a7112af983a6cea74c77f27aadc6b650acf3c5a57019619ba9fa48",
+    "sha256":  "7625550ef0fae72b5687caf4966bb85341fd0f040c70b51d1e3aadbaac300c00",
     "target":  "app\\android\\app\\libs\\libXray.aar",
-    "installedAt":  "2026-12-22T16:32:07Z"
+    "installedAt":  "2026-12-24T04:58:20Z"
 }
