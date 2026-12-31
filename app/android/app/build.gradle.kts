@@ -78,9 +78,9 @@ kotlin {
 dependencies {
     // Ядро Xray: официальная обёртка XTLS (MIT). Кладёт scripts/sync-core.ps1.
     implementation(files("libs/libXray.aar"))
-    // Экспериментальное Rust-ядро (MPL-2.0), выключаемое в интерфейсе.
-    // Обычный путь по умолчанию остаётся на libXray.
-    implementation("io.github.aimalygin:xray-rust-mobile:0.12.0")
+    // Экспериментальное Rust-ядро xray-rust-mobile:0.13.0 (MPL-2.0), выключаемое в интерфейсе.
+    // Обычный путь по умолчанию остаётся на libXray. AAR качается из релиза GitHub.
+    implementation(files("libs/xray-rust-mobile.aar"))
 }
 
 flutter {

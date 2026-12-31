@@ -41,6 +41,9 @@ jobs:
           echo "$expected  /tmp/core.zip" | sha256sum -c -
           mkdir -p app/android/app/libs
           unzip -o -j /tmp/core.zip -d app/android/app/libs
+          rust_ver=$(python3 -c "import re;print(re.search(r'xray-rust-mobile:([0-9][0-9A-Za-z.+-]*)', open('app/android/app/build.gradle.kts', encoding='utf-8').read()).group(1))")
+          curl -fsSL "https://github.com/aimalygin/xray-rust-mobile/releases/download/v$rust_ver/xray-rust-mobile-$rust_ver.aar" -o app/android/app/libs/xray-rust-mobile.aar
+          echo "dad60d16ea4575093f48f582254dfddb49e471138e80df9fab66f5964ba0f7a4  app/android/app/libs/xray-rust-mobile.aar" | sha256sum -c -
 
       - name: Expose core version for release notes
         id: core

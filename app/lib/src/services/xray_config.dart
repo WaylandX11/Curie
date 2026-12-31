@@ -625,7 +625,7 @@ List<String> normalizeGeoRules(Iterable<String> raw) {
   return result;
 }
 
-/// Минимальная адаптация конфига под xray-rust 0.12.0: убираем неподдерживаемые
+/// Минимальная адаптация конфига под xray-rust 0.13.0: убираем неподдерживаемые
 /// поля и переводим burstObservatory → observatory (для балансировок).
 ///
 /// Селектор зондов строится из outbound'ов, исключая запасной хост
